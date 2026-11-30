@@ -103,7 +103,7 @@ defmodule AshRules.IrCodecAtomsTest do
     end
   end
 
-  describe "unknown strings" do
+  describe "unknown closed names" do
     test "are refused with an explicit error, never a crash or a default" do
       unknown = "never_an_atom_#{System.unique_integer([:positive])}"
 
@@ -146,6 +146,52 @@ defmodule AshRules.IrCodecAtomsTest do
     end
   end
 
+  describe "open names" do
+    # The vocabulary a bundle introduces has no allow-list, so it decodes on a node
+    # that has never seen it (a dev node that loads modules lazily, say), through the
+    # one baselined `Fact.open_name/1`.
+    test "decode on a node where they are not atoms yet" do
+      fresh = fn -> "open_name_#{System.unique_integer([:positive])}" end
+      [name, value, dependency, variable, bare, atom_value] = for _ <- 1..6, do: fresh.()
+
+      assert {:ok, %Fact{name: fact_name, one_of: [one_of], dependencies: [dep]}} =
+               Fact.from_json(%{
+                 "name" => name,
+                 "type" => "atom",
+                 "one_of" => [value],
+                 "dependencies" => [dependency]
+               })
+
+      assert {Atom.to_string(fact_name), Atom.to_string(one_of), Atom.to_string(dep)} ==
+               {name, value, dependency}
+
+      assert {:ok, %Predicate{subject: %Var{name: var}}} =
+               Predicate.from_json(
+                 %{
+                   "op" => "has",
+                   "subject" => %{"var" => variable},
+                   "name" => "status",
+                   "value" => "active"
+                 },
+                 %{status: Fact.new(:status, :atom, one_of: [:active])}
+               )
+
+      assert Atom.to_string(var) == variable
+
+      assert {:ok, %Predicate{name: bare_name}} =
+               Predicate.from_json(%{
+                 "op" => "has",
+                 "subject" => "c",
+                 "name" => bare,
+                 "value" => 1
+               })
+
+      assert Atom.to_string(bare_name) == bare
+      assert {:ok, decoded} = Fact.decode_value(:atom, atom_value)
+      assert Atom.to_string(decoded) == atom_value
+    end
+  end
+
   describe "existing fixtures" do
     # Content hashes taken on main before the codec stopped creating atoms. They are
     # the auditable identity of each bundle: a change to any of them is a change to
@@ -182,7 +228,8 @@ defmodule AshRules.IrCodecAtomsTest do
     end
   end
 
-  # One malformed input per place the codec reads a name, with the refusal it gives.
+  # One malformed input per place the codec reads a closed name, or resolves a name
+  # against the fact schema, with the refusal it gives.
   defp refusals(unknown) do
     fact = fn overrides ->
       {:fact, Map.merge(%{"name" => "status", "type" => "atom"}, overrides)}
@@ -204,19 +251,9 @@ defmodule AshRules.IrCodecAtomsTest do
       {fact.(%{"type" => unknown}), "type #{inspect(unknown)} is not one of"},
       {fact.(%{"cardinality" => unknown}), "cardinality #{inspect(unknown)} is not one of"},
       {fact.(%{"missing" => unknown}), "missing #{inspect(unknown)} is not one of"},
-      {fact.(%{"name" => unknown}), "name #{inspect(unknown)} is not an atom on this node"},
-      {fact.(%{"one_of" => ["active", unknown]}),
-       "one_of value #{inspect(unknown)} is not an atom on this node"},
-      {fact.(%{"dependencies" => [unknown]}),
-       "dependency #{inspect(unknown)} is not an atom on this node"},
       {predicate.(%{"name" => unknown}), "predicate :#{unknown} is not in the fact schema"},
       {predicate.(%{"value" => unknown}),
        "value #{inspect(unknown)} is outside one_of [:active]"},
-      {predicate.(%{"subject" => %{"var" => unknown}}),
-       "variable #{inspect(unknown)} is not an atom on this node"},
-      {{:bare_predicate, %{"op" => "has", "subject" => "c", "name" => unknown, "value" => 1}},
-       "predicate #{inspect(unknown)} is not an atom on this node"},
-      {{:atom_value, unknown}, "atom value #{inspect(unknown)} is not an atom on this node"},
       {{:bundle, %{@bundle_json | "combining" => unknown}},
        "combining #{inspect(unknown)} is not one of"},
       {{:bundle,
@@ -227,6 +264,4 @@ defmodule AshRules.IrCodecAtomsTest do
 
   defp decode({:fact, json}), do: Fact.from_json(json)
   defp decode({:bundle, json}), do: Ir.decode(json)
-  defp decode({:bare_predicate, json}), do: Predicate.from_json(json)
-  defp decode({:atom_value, value}), do: Fact.decode_value(:atom, value)
 end

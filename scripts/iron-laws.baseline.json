@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "law": "10",
+    "file": "lib/ash_rules/ir/fact.ex",
+    "text": "def open_name(value) when is_binary(value), do: String.to_atom(value)",
+    "reason": "Reviewed 2026-11-30 (AST-34). The one place the IR codec makes an atom from an open name: fact names, one_of values, dependencies, variable names and atom values without one_of. They are the vocabulary a bundle introduces, so there is no allow-list, and requiring existing atoms would make decoding depend on module load order. Admission is a trusted control-plane boundary; the bundle is signed via its content hash. Closed names and schema-resolved names never reach here."
+  }
+]

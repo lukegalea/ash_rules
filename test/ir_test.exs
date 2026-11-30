@@ -70,13 +70,9 @@ defmodule AshRules.IrTest do
           }
         ])
 
-      # :kyc_value is never bound -> refused (unbound variable). The atom is named
-      # here, as the module that declares a rule's vocabulary would name it: decoding
-      # only resolves variable names to atoms that already exist.
+      # :kyc_value is never bound -> refused (unbound variable)
       assert {:error, errors} = Ir.decode(%{@valid_bundle_json | "rules" => [rule_json]})
-
-      assert errors |> Enum.join("\n") =~
-               "variable #{inspect(:kyc_value)} is used before it is bound"
+      assert errors |> Enum.join("\n") =~ "variable :kyc_value is used before it is bound"
 
       bound = [
         %{

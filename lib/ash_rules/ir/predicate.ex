@@ -88,8 +88,8 @@ defmodule AshRules.Ir.Predicate do
   `fact_types` maps the schema's predicate names to their value types, or to
   their `AshRules.Ir.Fact` entries, which also resolve `one_of` values. The
   predicate name must be one of its keys; a name the schema does not declare is
-  refused. With an empty map there is no schema to resolve against, and the name
-  must be an atom that already exists. Decoding never creates an atom.
+  refused without making an atom. With an empty map there is no schema to
+  resolve against, and the name is decoded as an open name.
   """
   @spec from_json(map(), %{optional(atom()) => atom() | AshRules.Ir.Fact.t()}) ::
           {:ok, t()} | {:error, String.t()}
@@ -119,7 +119,7 @@ defmodule AshRules.Ir.Predicate do
   defp encode_term(term), do: term
 
   defp decode_name(name, fact_types) when map_size(fact_types) == 0,
-    do: AshRules.Ir.Fact.existing_atom("predicate", name)
+    do: {:ok, AshRules.Ir.Fact.open_name(name)}
 
   defp decode_name(name, fact_types) do
     case Enum.find(Map.keys(fact_types), &(Atom.to_string(&1) == name)) do
@@ -138,11 +138,8 @@ defmodule AshRules.Ir.Predicate do
     if name =~ ~r/^[a-z_][a-zA-Z0-9_]*[?!]?$/, do: ":" <> name, else: ":" <> inspect(name)
   end
 
-  defp decode_term(%{"var" => name}) when is_binary(name) do
-    with {:ok, atom} <- AshRules.Ir.Fact.existing_atom("variable", name) do
-      {:ok, Var.new(atom)}
-    end
-  end
+  defp decode_term(%{"var" => name}) when is_binary(name),
+    do: {:ok, Var.new(AshRules.Ir.Fact.open_name(name))}
 
   defp decode_term(term), do: {:ok, term}
 

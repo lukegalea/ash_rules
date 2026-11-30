@@ -12,14 +12,13 @@ defmodule AshRules.Ir do
   the same verifiers the DSL applies at compile time — there is no `Code.eval`
   on this path and no persisted AST anywhere.
 
-  Decoding never creates an atom. The closed vocabularies (types, absence
-  semantics, cardinality, ops, outcomes, severities, combining algorithms) are
-  looked up by name, and a predicate name or `one_of` value is resolved against
-  the bundle's own fact schema. The names a fact schema introduces (fact names,
-  `one_of` values, dependencies), variable names, and `:atom` values of a fact
-  with no `one_of` must already be atoms on the decoding node: the module that
-  declares them makes them when it loads. A name that is not is refused with an
-  error that says so, never turned into a new atom.
+  The closed vocabularies (types, absence semantics, cardinality, ops, outcomes,
+  severities, combining algorithms) are looked up by name, and a predicate name
+  or `one_of` value is resolved against the bundle's own fact schema, so an
+  unknown string there is refused without making an atom. The names a fact
+  schema introduces (fact names, `one_of` values, dependencies), variable names
+  and `:atom` values of a fact with no `one_of` are open, and become atoms in one
+  place, `AshRules.Ir.Fact.open_name/1`.
 
   Supported modules:
 

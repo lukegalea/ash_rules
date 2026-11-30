@@ -18,17 +18,20 @@ Nothing has been released yet. Everything below is the initial body of work.
 
 ### Breaking Changes:
 
-- The IR codec never creates an atom (AST-34, Iron Law 10). Type, cardinality,
-  absence semantics, outcome and combining are looked up in their closed sets;
-  a predicate name and a `one_of` value resolve against the bundle's fact
-  schema. Fact names, `one_of` values, dependencies, variable names and the
-  values of `:atom` facts without `one_of` must already be atoms on the
-  decoding node, or decoding refuses them with an explicit error. An unknown
-  predicate or a value outside `one_of` is now refused while decoding, as a
-  single message naming the rule, instead of by the verifiers. An unknown
-  `combining` name is refused instead of decoding as `deny_overrides`.
-  Where those names are atoms on the node, bundles that decoded before decode
-  to the same terms under the same content hashes.
+- The IR codec looks its closed vocabularies up by name (AST-34, Iron Law 10).
+  Type, cardinality, absence semantics, outcome and combining are found in
+  their closed sets, and a predicate name and a `one_of` value resolve against
+  the bundle's fact schema, so an unknown string there is refused without
+  making an atom. An unknown predicate or a value outside `one_of` is now
+  refused while decoding, as a single message naming the rule, instead of by
+  the verifiers. An unknown `combining` name is refused instead of decoding as
+  `deny_overrides`. Bundles that decoded before decode to the same terms under
+  the same content hashes.
+
+### Bug Fixes:
+
+- A valid outcome no longer decodes as unknown when nothing has loaded
+  `AshRules.Outcome` yet.
 
 ### Documentation:
 
