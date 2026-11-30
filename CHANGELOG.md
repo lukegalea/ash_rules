@@ -16,6 +16,23 @@ Requires Elixir 1.20 or later.
 
 Nothing has been released yet. Everything below is the initial body of work.
 
+### Breaking Changes:
+
+- The IR codec looks its closed vocabularies up by name (AST-34, Iron Law 10).
+  Type, cardinality, absence semantics, outcome and combining are found in
+  their closed sets, and a predicate name and a `one_of` value resolve against
+  the bundle's fact schema, so an unknown string there is refused without
+  making an atom. An unknown predicate or a value outside `one_of` is now
+  refused while decoding, as a single message naming the rule, instead of by
+  the verifiers. An unknown `combining` name is refused instead of decoding as
+  `deny_overrides`. Bundles that decoded before decode to the same terms under
+  the same content hashes.
+
+### Bug Fixes:
+
+- A valid outcome no longer decodes as unknown when nothing has loaded
+  `AshRules.Outcome` yet.
+
 ### Documentation:
 
 - README: the "how it fits" seam diagram, and screenshots from the reference

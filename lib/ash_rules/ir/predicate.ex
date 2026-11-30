@@ -82,17 +82,27 @@ defmodule AshRules.Ir.Predicate do
     }
   end
 
-  @doc "Decodes the JSON object form. `fact_types` maps predicate names to value types for value conversion."
-  @spec from_json(map(), %{optional(atom()) => atom()}) :: {:ok, t()} | {:error, String.t()}
+  @doc """
+  Decodes the JSON object form.
+
+  `fact_types` maps the schema's predicate names to their value types, or to
+  their `AshRules.Ir.Fact` entries, which also resolve `one_of` values. The
+  predicate name must be one of its keys; a name the schema does not declare is
+  refused without making an atom. With an empty map there is no schema to
+  resolve against, and the name is decoded as an open name.
+  """
+  @spec from_json(map(), %{optional(atom()) => atom() | AshRules.Ir.Fact.t()}) ::
+          {:ok, t()} | {:error, String.t()}
   def from_json(%{"op" => op, "subject" => s, "name" => name, "value" => v} = _json, fact_types)
       when op in ["has", "neg"] and is_binary(name) do
-    with {:ok, subject} <- decode_term(s),
-         {:ok, value} <- decode_value(v, fact_types[String.to_atom(name)]) do
+    with {:ok, name} <- decode_name(name, fact_types),
+         {:ok, subject} <- decode_term(s),
+         {:ok, value} <- decode_value(v, fact_types[name]) do
       {:ok,
        %__MODULE__{
          op: String.to_existing_atom(op),
          subject: subject,
-         name: String.to_atom(name),
+         name: name,
          value: value
        }}
     end
@@ -108,8 +118,28 @@ defmodule AshRules.Ir.Predicate do
   defp encode_term(%Var{name: name}), do: %{"var" => to_string(name)}
   defp encode_term(term), do: term
 
+  defp decode_name(name, fact_types) when map_size(fact_types) == 0,
+    do: {:ok, AshRules.Ir.Fact.open_name(name)}
+
+  defp decode_name(name, fact_types) do
+    case Enum.find(Map.keys(fact_types), &(Atom.to_string(&1) == name)) do
+      nil ->
+        {:error,
+         "predicate #{atom_spelling(name)} is not in the fact schema. " <>
+           "Declare it in fact_schema with `fact #{atom_spelling(name)}, :type`"}
+
+      atom ->
+        {:ok, atom}
+    end
+  end
+
+  # How `inspect/1` would spell the atom, without making it.
+  defp atom_spelling(name) do
+    if name =~ ~r/^[a-z_][a-zA-Z0-9_]*[?!]?$/, do: ":" <> name, else: ":" <> inspect(name)
+  end
+
   defp decode_term(%{"var" => name}) when is_binary(name),
-    do: {:ok, Var.new(String.to_atom(name))}
+    do: {:ok, Var.new(AshRules.Ir.Fact.open_name(name))}
 
   defp decode_term(term), do: {:ok, term}
 

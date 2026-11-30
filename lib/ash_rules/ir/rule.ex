@@ -104,16 +104,21 @@ defmodule AshRules.Ir.Rule do
     |> put_if("source", rule.source)
   end
 
-  @doc "Decodes the JSON object form. `fact_types` maps predicate names to value types."
-  @spec from_json(map(), %{optional(atom()) => atom()}) :: {:ok, t()} | {:error, String.t()}
+  @doc """
+  Decodes the JSON object form. `fact_types` maps predicate names to value types
+  or to their `AshRules.Ir.Fact` entries (see `AshRules.Ir.Predicate.from_json/2`).
+  """
+  @spec from_json(map(), %{optional(atom()) => atom() | AshRules.Ir.Fact.t()}) ::
+          {:ok, t()} | {:error, String.t()}
   def from_json(json, fact_types \\ %{})
 
   def from_json(%{"id" => id, "name" => name} = json, fact_types)
       when is_binary(id) and is_binary(name) do
     with {:ok, severity} <- decode_severity(json["severity"]),
-         {:ok, applicability} <- decode_predicates(json["applicability"] || [], fact_types),
+         {:ok, applicability} <-
+           decode_predicates(id, json["applicability"] || [], fact_types),
          {:ok, failure_conditions} <-
-           decode_predicates(json["failure_conditions"] || [], fact_types),
+           decode_predicates(id, json["failure_conditions"] || [], fact_types),
          {:ok, outcome} <- decode_outcome(json["outcome"]) do
       {:ok,
        %__MODULE__{
@@ -150,7 +155,7 @@ defmodule AshRules.Ir.Rule do
   defp decode_severity(severity),
     do: {:error, "severity must be a string, got #{inspect(severity)}"}
 
-  defp decode_predicates(predicates, fact_types) when is_list(predicates) do
+  defp decode_predicates(id, predicates, fact_types) when is_list(predicates) do
     predicates
     |> Enum.reduce_while({:ok, []}, fn json, {:ok, acc} ->
       case Predicate.from_json(json, fact_types) do
@@ -160,11 +165,12 @@ defmodule AshRules.Ir.Rule do
     end)
     |> case do
       {:ok, predicates} -> {:ok, Enum.reverse(predicates)}
-      {:error, error} -> {:error, "predicate: #{error}"}
+      {:error, error} -> {:error, "predicate in rule #{inspect(id)}: #{error}"}
     end
   end
 
-  defp decode_predicates(_predicates, _fact_types), do: {:error, "predicate lists must be lists"}
+  defp decode_predicates(_id, _predicates, _fact_types),
+    do: {:error, "predicate lists must be lists"}
 
   defp decode_outcome(nil), do: {:ok, nil}
 

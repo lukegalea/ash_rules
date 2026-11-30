@@ -41,20 +41,21 @@ defmodule AshRules.Ir.OutcomeDeclaration do
 
   @doc "Decodes the JSON object form."
   @spec from_json(map()) :: {:ok, t()} | {:error, String.t()}
+  #
+  # The outcome is looked up among `AshRules.Outcome.values/0` by name, so the answer
+  # does not depend on which modules have loaded: a `String.to_existing_atom/1` here
+  # decoded a valid "compliant" as unknown when nothing had loaded `AshRules.Outcome`.
   def from_json(%{"outcome" => outcome} = json) when is_binary(outcome) do
-    case AshRules.Outcome.validate(String.to_existing_atom(outcome)) do
-      {:ok, outcome} ->
-        if outcome in @allowed do
-          {:ok, %__MODULE__{outcome: outcome, gap: json["gap"]}}
-        else
-          {:error, "a rule cannot assert outcome #{inspect(outcome)} when it fires"}
-        end
-
-      :error ->
+    case Enum.find(AshRules.Outcome.values(), &(Atom.to_string(&1) == outcome)) do
+      nil ->
         {:error, "unknown outcome #{inspect(outcome)}"}
+
+      outcome when outcome in @allowed ->
+        {:ok, %__MODULE__{outcome: outcome, gap: json["gap"]}}
+
+      outcome ->
+        {:error, "a rule cannot assert outcome #{inspect(outcome)} when it fires"}
     end
-  rescue
-    ArgumentError -> {:error, "unknown outcome #{inspect(outcome)}"}
   end
 
   def from_json(_), do: {:error, "an outcome declaration must have an outcome"}

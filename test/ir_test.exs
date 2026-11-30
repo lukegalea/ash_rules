@@ -114,15 +114,11 @@ defmodule AshRules.IrTest do
           %{"op" => "has", "subject" => "customer", "name" => "nonsense", "value" => 1}
         ])
 
-      assert {:error, errors} =
-               Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
-
-      assert Enum.any?(errors, &(&1 =~ ~r/predicate :nonsense is not in the fact schema/))
-
-      assert Enum.any?(
-               errors,
-               &(&1 =~ ~r/Declare it in fact_schema with `fact :nonsense, :type`/)
-             )
+      # Refused while decoding, before the name could become an atom.
+      assert {:error, error} = Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
+      assert error =~ ~s(in rule "kyc.required")
+      assert error =~ ~r/predicate :nonsense is not in the fact schema/
+      assert error =~ ~r/Declare it in fact_schema with `fact :nonsense, :type`/
     end
 
     test "refuses value type mismatches" do
@@ -141,9 +137,10 @@ defmodule AshRules.IrTest do
           %{"op" => "has", "subject" => "customer", "name" => "status", "value" => "bogus"}
         ])
 
-      # note: the JSON value is a string; it decodes to an atom that is not in one_of
-      assert {:error, errors} = Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
-      assert Enum.any?(errors, &(&1 =~ ~r/is outside one_of \[:active\]/))
+      # note: the JSON value is a string; it is looked up in one_of while decoding,
+      # and refused there rather than turned into an atom
+      assert {:error, error} = Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
+      assert error =~ ~r/value "bogus" is outside one_of \[:active\]/
     end
 
     test "refuses missing severity, outcome and gap" do

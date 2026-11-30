@@ -7,10 +7,18 @@ defmodule AshRules.Ir do
 
   This module is the entry point for the wire codec. The IR exists so that rule
   sets are *data, never quoted AST*: they can be hashed, signed, transmitted to
-  a tenant control plane, stored, decoded and evaluated years later without the
-  module that compiled them. `AshRules.Ir.decode/1` validates on admission with
+  a tenant control plane, stored, decoded and evaluated years later without
+  recompiling them. `AshRules.Ir.decode/1` validates on admission with
   the same verifiers the DSL applies at compile time — there is no `Code.eval`
   on this path and no persisted AST anywhere.
+
+  The closed vocabularies (types, absence semantics, cardinality, ops, outcomes,
+  severities, combining algorithms) are looked up by name, and a predicate name
+  or `one_of` value is resolved against the bundle's own fact schema, so an
+  unknown string there is refused without making an atom. The names a fact
+  schema introduces (fact names, `one_of` values, dependencies), variable names
+  and `:atom` values of a fact with no `one_of` are open, and become atoms in one
+  place, `AshRules.Ir.Fact.open_name/1`.
 
   Supported modules:
 

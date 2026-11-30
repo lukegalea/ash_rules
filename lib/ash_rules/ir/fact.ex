@@ -72,6 +72,13 @@ defmodule AshRules.Ir.Fact do
 
   @types [:atom, :boolean, :string, :integer, :float, :number, :date, :utc_datetime, :any]
   @missing_values [false, :unknown, :no_fact]
+  @cardinalities [:one]
+
+  # The closed vocabularies by their JSON spelling. Decoding looks a string up here and
+  # never makes an atom of it.
+  @type_names Map.new(@types, &{Atom.to_string(&1), &1})
+  @missing_names Map.new(@missing_values, &{Atom.to_string(&1), &1})
+  @cardinality_names Map.new(@cardinalities, &{Atom.to_string(&1), &1})
 
   @doc "The supported value types."
   @spec types() :: [value_type(), ...]
@@ -80,8 +87,6 @@ defmodule AshRules.Ir.Fact do
   @doc "The supported absence semantics."
   @spec missing_values() :: [missing_semantics(), ...]
   def missing_values, do: @missing_values
-
-  @cardinalities [:one]
 
   @doc "The supported cardinalities."
   @spec cardinalities() :: [cardinality(), ...]
@@ -119,13 +124,31 @@ defmodule AshRules.Ir.Fact do
   @doc """
   Converts a decoded JSON value to the fact's runtime type.
 
-  `:atom` values become atoms (admission is a trusted control-plane boundary:
-  the schema's vocabulary is size-bounded and signed via the content hash).
+  Given the fact entry, an `:atom` value of a fact with `one_of` resolves to
+  one of the declared values, and any other string is refused without making
+  an atom. Given only the type, an `:atom` value is an open name and becomes an
+  atom (admission is a trusted control-plane boundary: the bundle is signed via
+  its content hash).
   `:date`/`:utc_datetime` values are parsed from ISO 8601. Anything already in
   shape passes through — the verifiers refuse what does not type-check.
   """
-  @spec decode_value(value_type(), term()) :: {:ok, term()} | {:error, String.t()}
-  def decode_value(:atom, value) when is_binary(value), do: {:ok, String.to_atom(value)}
+  @spec decode_value(t() | value_type(), term()) :: {:ok, term()} | {:error, String.t()}
+  def decode_value(%__MODULE__{type: :atom, one_of: one_of}, value)
+      when is_list(one_of) and is_binary(value) do
+    case Enum.find(one_of, &(Atom.to_string(&1) == value)) do
+      nil ->
+        {:error,
+         "value #{inspect(value)} is outside one_of #{inspect(one_of)}. " <>
+           "Use one of the declared values"}
+
+      atom ->
+        {:ok, atom}
+    end
+  end
+
+  def decode_value(%__MODULE__{type: type}, value), do: decode_value(type, value)
+
+  def decode_value(:atom, value) when is_binary(value), do: {:ok, open_name(value)}
 
   def decode_value(:date, value) when is_binary(value) do
     case Date.from_iso8601(value) do
@@ -164,22 +187,33 @@ defmodule AshRules.Ir.Fact do
 
   @doc "Decodes the JSON object form, validating type and semantics names."
   @spec from_json(map()) :: {:ok, t()} | {:error, String.t()}
+  #
+  # `type`, `cardinality` and `missing` are closed sets, looked up by name. The
+  # fact's name, its `one_of` values and its dependencies are the vocabulary the
+  # bundle introduces, and become atoms through `open_name/1`.
   def from_json(%{"name" => name, "type" => type} = json) when is_binary(name) do
-    with :ok <- validate_member("type", type, @types),
-         :ok <- validate_member("cardinality", json["cardinality"] || "one", @cardinalities),
-         :ok <- validate_member("missing", json["missing"] || "false", @missing_values),
+    with {:ok, type} <- closed_member("type", type, @type_names, @types),
+         {:ok, cardinality} <-
+           closed_member(
+             "cardinality",
+             json["cardinality"] || "one",
+             @cardinality_names,
+             @cardinalities
+           ),
+         {:ok, missing} <-
+           closed_member("missing", json["missing"] || "false", @missing_names, @missing_values),
          :ok <- validate_one_of(json["one_of"]),
          :ok <- validate_names("dependencies", json["dependencies"] || []) do
       {:ok,
        %__MODULE__{
-         name: String.to_atom(name),
-         type: String.to_atom(type),
-         one_of: json["one_of"] && Enum.map(json["one_of"], &String.to_atom/1),
-         cardinality: String.to_atom(json["cardinality"] || "one"),
-         missing: String.to_atom(json["missing"] || "false"),
+         name: open_name(name),
+         type: type,
+         one_of: json["one_of"] && Enum.map(json["one_of"], &open_name/1),
+         cardinality: cardinality,
+         missing: missing,
          description: json["description"],
          source: json["source"],
-         dependencies: Enum.map(json["dependencies"] || [], &String.to_atom/1),
+         dependencies: Enum.map(json["dependencies"] || [], &open_name/1),
          sensitive?: truthy(json["sensitive?"]),
          tenant_scoped?: truthy(json["tenant_scoped?"])
        }}
@@ -204,24 +238,23 @@ defmodule AshRules.Ir.Fact do
   defp one_of_ok?(nil, _value), do: true
   defp one_of_ok?(one_of, value), do: Enum.member?(one_of, value)
 
-  defp validate_member(field, value, values) when is_atom(value) do
-    if value in values do
-      :ok
-    else
-      {:error, "#{field} #{inspect(value)} is not one of #{inspect(values)}"}
+  defp closed_member(field, value, names, values) do
+    cond do
+      is_binary(value) and is_map_key(names, value) -> {:ok, Map.fetch!(names, value)}
+      is_atom(value) and value in values -> {:ok, value}
+      true -> {:error, "#{field} #{inspect(value)} is not one of #{inspect(values)}"}
     end
   end
 
-  defp validate_member(field, value, values) when is_binary(value) do
-    if value in Enum.map(values, &Atom.to_string/1) do
-      :ok
-    else
-      {:error, "#{field} #{inspect(value)} is not one of #{inspect(values)}"}
-    end
-  end
-
-  defp validate_member(field, value, values),
-    do: {:error, "#{field} #{inspect(value)} is not one of #{inspect(values)}"}
+  @doc false
+  # The one place the codec makes an atom from an open name: a fact name, a
+  # `one_of` value, a dependency, a variable name, or the value of an `:atom` fact
+  # with no `one_of`. These are the vocabulary a bundle introduces, so no allow-list
+  # exists to look them up in, and requiring them to be atoms already would make
+  # decoding depend on which modules a node has loaded. Admission is a trusted
+  # control-plane boundary (the bundle is signed via its content hash).
+  @spec open_name(String.t()) :: atom()
+  def open_name(value) when is_binary(value), do: String.to_atom(value)
 
   defp validate_one_of(nil), do: :ok
 
