@@ -99,13 +99,14 @@ defmodule AshRules.Ir.Bundle do
   @spec from_json(map()) :: {:ok, t()} | {:error, String.t()}
   def from_json(%{"rules" => rules, "fact_schema" => fact_schema} = json)
       when is_list(rules) and is_list(fact_schema) do
-    with {:ok, schema} <- FactSchema.from_json(fact_schema),
+    with {:ok, combining} <- decode_combining(json["combining"]),
+         {:ok, schema} <- FactSchema.from_json(fact_schema),
          {:ok, rules} <- decode_rules(rules, fact_types(schema)) do
       bundle =
         new(rules, schema,
           revision: json["revision"] || "1",
           fact_schema_revision: json["fact_schema_revision"] || "1",
-          combining: decode_combining(json["combining"])
+          combining: combining
         )
 
       case AshRules.Verifier.verify_bundle(bundle) do
@@ -117,8 +118,10 @@ defmodule AshRules.Ir.Bundle do
 
   def from_json(_), do: {:error, "a bundle must be an object with rules and fact_schema"}
 
+  # Each predicate name maps to its whole entry, so `one_of` values resolve against
+  # the declared vocabulary rather than the atom table.
   defp fact_types(%FactSchema{facts: facts}) do
-    Map.new(facts, fn %Fact{name: name, type: type} -> {name, type} end)
+    Map.new(facts, fn %Fact{name: name} = fact -> {name, fact} end)
   end
 
   defp decode_rules(rules, fact_types) do
@@ -135,13 +138,18 @@ defmodule AshRules.Ir.Bundle do
     end
   end
 
-  defp decode_combining(combining) when is_binary(combining) do
-    String.to_existing_atom(combining)
-  rescue
-    ArgumentError -> :deny_overrides
-  end
+  # Absent means the default. A name is looked up among the algorithms, and one that
+  # is not an algorithm is refused rather than replaced by the default.
+  defp decode_combining(nil), do: {:ok, AshRules.Combining.default()}
 
-  defp decode_combining(_), do: :deny_overrides
+  defp decode_combining(combining) do
+    algorithms = AshRules.Combining.algorithms()
+
+    case Enum.find(algorithms, &(Atom.to_string(&1) == combining)) do
+      nil -> {:error, "combining #{inspect(combining)} is not one of #{inspect(algorithms)}"}
+      algorithm -> {:ok, algorithm}
+    end
+  end
 
   defp normalize_schema(%FactSchema{} = schema),
     do: %{schema | facts: Enum.map(schema.facts, &normalize_fact/1)}
