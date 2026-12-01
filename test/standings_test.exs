@@ -178,8 +178,9 @@ defmodule AshRules.StandingsTest do
     defmodule Recorder do
       @moduledoc "A dispatcher that records the streams it receives."
       @behaviour Standings.Dispatcher
+      use Agent
 
-      def start_link, do: Agent.start_link(fn -> [] end, name: __MODULE__)
+      def start_link(_opts), do: Agent.start_link(fn -> [] end, name: __MODULE__)
       def calls, do: Agent.get(__MODULE__, & &1)
 
       @impl true
@@ -190,7 +191,7 @@ defmodule AshRules.StandingsTest do
     end
 
     setup do
-      {:ok, _} = Recorder.start_link()
+      start_supervised!(Recorder)
       :ok
     end
 
@@ -219,8 +220,9 @@ defmodule AshRules.StandingsTest do
     defmodule RunRecorder do
       @moduledoc false
       @behaviour Standings.Dispatcher
+      use Agent
 
-      def start_link, do: Agent.start_link(fn -> [] end, name: __MODULE__)
+      def start_link(_opts), do: Agent.start_link(fn -> [] end, name: __MODULE__)
       def calls, do: Agent.get(__MODULE__, & &1)
 
       @impl true
@@ -231,7 +233,7 @@ defmodule AshRules.StandingsTest do
     end
 
     setup do
-      {:ok, _} = RunRecorder.start_link()
+      start_supervised!(RunRecorder)
       :ok
     end
 
@@ -288,8 +290,10 @@ defmodule AshRules.StandingsTest do
       """
 
       @behaviour Standings.Dispatcher
+      use Agent
 
-      def start_link, do: Agent.start_link(fn -> %{rows: [], messages: []} end, name: __MODULE__)
+      def start_link(_opts),
+        do: Agent.start_link(fn -> %{rows: [], messages: []} end, name: __MODULE__)
 
       def state, do: Agent.get(__MODULE__, & &1)
 
@@ -345,8 +349,9 @@ defmodule AshRules.StandingsTest do
       """
 
       @behaviour Standings.Dispatcher
+      use Agent
 
-      def start_link, do: Agent.start_link(fn -> [] end, name: __MODULE__)
+      def start_link(_opts), do: Agent.start_link(fn -> [] end, name: __MODULE__)
 
       def notifications, do: Agent.get(__MODULE__, &Enum.reverse(&1))
 
@@ -371,8 +376,8 @@ defmodule AshRules.StandingsTest do
     end
 
     setup do
-      {:ok, _} = BpmnStyleDispatcher.start_link()
-      {:ok, _} = NotificationStyleDispatcher.start_link()
+      start_supervised!(BpmnStyleDispatcher)
+      start_supervised!(NotificationStyleDispatcher)
       :ok
     end
 
