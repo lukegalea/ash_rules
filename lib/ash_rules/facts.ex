@@ -13,6 +13,10 @@ defmodule AshRules.Facts do
       and the fix (declare it or drop it);
     * a fact whose value violates the schema's type or `one_of` is an error.
 
+  An `AshRules.Ir.UnseenAtom` value whose atom exists by now (the bundle was
+  decoded after the fact, say) becomes that atom here. Each name is looked up
+  once per call, so every fact in one evaluation spells a name the same way.
+
   Absence semantics live on the schema entries (`AshRules.Ir.Fact`), and the
   `:false`/`:no_fact` handling is implemented here once so the direct and
   Wongi evaluators cannot drift apart: ground probes on absent facts resolve
@@ -21,6 +25,7 @@ defmodule AshRules.Facts do
 
   alias AshRules.Ir.Fact
   alias AshRules.Ir.FactSchema
+  alias AshRules.Ir.UnseenAtom
 
   @type triple() :: {term(), atom(), term()}
 
@@ -44,7 +49,9 @@ defmodule AshRules.Facts do
     do: prepare(schema, facts)
 
   def prepare(%FactSchema{} = schema, facts) when is_list(facts) do
-    Enum.reduce_while(facts, {:ok, []}, fn triple, {:ok, acc} ->
+    facts
+    |> resolve_unseen_atoms()
+    |> Enum.reduce_while({:ok, []}, fn triple, {:ok, acc} ->
       case validate_triple(schema, triple) do
         :ok -> {:cont, {:ok, [triple | acc]}}
         {:error, error} -> {:halt, {:error, error}}
@@ -116,6 +123,20 @@ defmodule AshRules.Facts do
   @doc "True if the schema entry reports absence in the result's missing facts."
   @spec reports_absence?(Fact.t()) :: boolean()
   def reports_absence?(%Fact{missing: missing}), do: missing in [false, :unknown]
+
+  defp resolve_unseen_atoms(facts) do
+    {facts, _resolved} =
+      Enum.map_reduce(facts, %{}, fn
+        {subject, name, %UnseenAtom{name: atom_name} = value}, resolved ->
+          resolved = Map.put_new_lazy(resolved, atom_name, fn -> UnseenAtom.resolve(value) end)
+          {{subject, name, Map.fetch!(resolved, atom_name)}, resolved}
+
+        other, resolved ->
+          {other, resolved}
+      end)
+
+    facts
+  end
 
   defp validate_triple(schema, {_subject, name, value} = triple)
        when is_atom(name) do

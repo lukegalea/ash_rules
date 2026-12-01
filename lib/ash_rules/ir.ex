@@ -17,8 +17,10 @@ defmodule AshRules.Ir do
   or `one_of` value is resolved against the bundle's own fact schema, so an
   unknown string there is refused without making an atom. The names a fact
   schema introduces (fact names, `one_of` values, dependencies), variable names
-  and `:atom` values of a fact with no `one_of` are open, and become atoms in one
-  place, `AshRules.Ir.Fact.open_name/1`.
+  and `:atom` literals of a fact with no `one_of` are open, and become atoms in one
+  place, `AshRules.Ir.Fact.open_name/1`, which only bundle admission reaches.
+  Runtime fact values decode through `AshRules.Ir.Fact.decode_value/2`, which
+  never makes an atom.
 
   Supported modules:
 

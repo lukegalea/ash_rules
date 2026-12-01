@@ -145,5 +145,5 @@ defmodule AshRules.Ir.Predicate do
 
   defp decode_value(%{"var" => name} = var, _type) when is_binary(name), do: decode_term(var)
   defp decode_value(value, nil), do: {:ok, value}
-  defp decode_value(value, type), do: AshRules.Ir.Fact.decode_value(type, value)
+  defp decode_value(value, type), do: AshRules.Ir.Fact.decode_literal(type, value)
 end

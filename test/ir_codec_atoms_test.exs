@@ -187,7 +187,7 @@ defmodule AshRules.IrCodecAtomsTest do
                })
 
       assert Atom.to_string(bare_name) == bare
-      assert {:ok, decoded} = Fact.decode_value(:atom, atom_value)
+      assert {:ok, decoded} = Fact.decode_literal(:atom, atom_value)
       assert Atom.to_string(decoded) == atom_value
     end
   end

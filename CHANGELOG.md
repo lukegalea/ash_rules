@@ -27,6 +27,20 @@ Nothing has been released yet. Everything below is the initial body of work.
   the verifiers. An unknown `combining` name is refused instead of decoding as
   `deny_overrides`. Bundles that decoded before decode to the same terms under
   the same content hashes.
+- Runtime fact values make no atoms (AST-34, Iron Law 10).
+  `AshRules.Ir.Fact.decode_value/2` decodes runtime values only: a string for
+  an `:atom` fact with `one_of` resolves to the declared atom or is refused, and
+  for an `:atom` fact without `one_of` it becomes the existing atom of that name,
+  or else an `AshRules.Ir.UnseenAtom`, where it used to become a new atom.
+  Evaluation results are unchanged for every value: an unseen value is present
+  with a value no bundle says (so `has` on it does not match, `neg` does, and it
+  is never missing), equal unseen values still join, `AshRules.Facts.prepare/2`
+  turns it into the atom when one exists by evaluation time, and messages,
+  ordering and JSON spell it as its name. Code that reads a decoded value itself
+  sees the struct instead of an atom. Bundle admission decodes predicate
+  literals through the new `AshRules.Ir.Fact.decode_literal/2`, the only path
+  to `open_name/1`; pass the fact entry to `decode_value/2`, not its type, so
+  `one_of` is checked.
 
 ### Bug Fixes:
 

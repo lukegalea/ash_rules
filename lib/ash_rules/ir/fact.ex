@@ -26,7 +26,27 @@ defmodule AshRules.Ir.Fact do
   * `tenant_scoped?` — values differ per tenant; bundles must not hard-code
     them.
   * `dependencies` — other predicates expected alongside this one.
+
+  ## Decoding values
+
+  A value arrives as decoded JSON in two places, and only one of them may make
+  atoms:
+
+    * **Bundle admission** (`decode_literal/2`, called by `AshRules.Ir.decode/1`):
+      a predicate literal of an `:atom` fact with no `one_of` is vocabulary the
+      bundle introduces, and becomes an atom through `open_name/1`.
+    * **Runtime fact values** (`decode_value/2`): never make an atom. A value of
+      an `:atom` fact with `one_of` resolves to the declared atom, and a string
+      outside `one_of` is refused. A value of an `:atom` fact without `one_of`
+      becomes the existing atom of that name, or else an
+      `AshRules.Ir.UnseenAtom`, which no bundle value can equal. Evaluation
+      results are the same as if the value had been made an atom: a fact with
+      such a value is present with another value (so `has` on it does not match,
+      `neg` does, and it is never missing), and two equal values bound to one
+      variable still match.
   """
+
+  alias AshRules.Ir.UnseenAtom
 
   defstruct [
     :name,
@@ -122,33 +142,35 @@ defmodule AshRules.Ir.Fact do
   end
 
   @doc """
-  Converts a decoded JSON value to the fact's runtime type.
+  Converts a decoded JSON runtime fact value to the fact's type. Never makes an
+  atom, whatever the input.
 
-  Given the fact entry, an `:atom` value of a fact with `one_of` resolves to
-  one of the declared values, and any other string is refused without making
-  an atom. Given only the type, an `:atom` value is an open name and becomes an
-  atom (admission is a trusted control-plane boundary: the bundle is signed via
-  its content hash).
-  `:date`/`:utc_datetime` values are parsed from ISO 8601. Anything already in
-  shape passes through — the verifiers refuse what does not type-check.
+  For an `:atom` fact:
+
+    * given the fact entry and it declares `one_of`, a string that names a
+      declared value resolves to that atom, and any other string is refused;
+    * otherwise (no `one_of`, or only the type given), a string that names an
+      existing atom becomes that atom, and any other string becomes an
+      `AshRules.Ir.UnseenAtom`. It cannot equal any value in a decoded or
+      compiled bundle, whose atoms exist already, and it evaluates exactly as a
+      fresh atom would: present, unequal to every bundle value, and equal to
+      another unseen value with the same name.
+
+  Pass the fact entry rather than its type wherever the value comes from
+  outside, so that `one_of` is checked here. `:date`/`:utc_datetime` values
+  are parsed from ISO 8601. Anything already in shape passes through — the
+  evaluators refuse what does not type-check.
+
+  Bundle admission decodes predicate literals with `decode_literal/2` instead.
   """
   @spec decode_value(t() | value_type(), term()) :: {:ok, term()} | {:error, String.t()}
   def decode_value(%__MODULE__{type: :atom, one_of: one_of}, value)
-      when is_list(one_of) and is_binary(value) do
-    case Enum.find(one_of, &(Atom.to_string(&1) == value)) do
-      nil ->
-        {:error,
-         "value #{inspect(value)} is outside one_of #{inspect(one_of)}. " <>
-           "Use one of the declared values"}
-
-      atom ->
-        {:ok, atom}
-    end
-  end
+      when is_list(one_of) and is_binary(value),
+      do: resolve_one_of(one_of, value)
 
   def decode_value(%__MODULE__{type: type}, value), do: decode_value(type, value)
 
-  def decode_value(:atom, value) when is_binary(value), do: {:ok, open_name(value)}
+  def decode_value(:atom, value) when is_binary(value), do: {:ok, UnseenAtom.from_string(value)}
 
   def decode_value(:date, value) when is_binary(value) do
     case Date.from_iso8601(value) do
@@ -165,6 +187,22 @@ defmodule AshRules.Ir.Fact do
   end
 
   def decode_value(_type, value), do: {:ok, value}
+
+  @doc """
+  Converts a predicate literal to the fact's type, while admitting a bundle.
+
+  The same as `decode_value/2`, except that the value of an `:atom` fact with no
+  `one_of` is part of the vocabulary the bundle introduces, and becomes an atom
+  through `open_name/1`. Only the IR codec calls this, on bundle admission
+  (`AshRules.Ir.decode/1`); runtime fact values go through `decode_value/2`.
+  """
+  @spec decode_literal(t() | value_type(), term()) :: {:ok, term()} | {:error, String.t()}
+  def decode_literal(%__MODULE__{type: :atom, one_of: nil}, value) when is_binary(value),
+    do: decode_literal(:atom, value)
+
+  def decode_literal(%__MODULE__{} = fact, value), do: decode_value(fact, value)
+  def decode_literal(:atom, value) when is_binary(value), do: {:ok, open_name(value)}
+  def decode_literal(type, value), do: decode_value(type, value)
 
   @doc "The JSON object form, for the codec and canonical hashing."
   @spec to_json(t()) :: map()
@@ -225,6 +263,7 @@ defmodule AshRules.Ir.Fact do
   defp one_of(nil), do: nil
   defp one_of(values), do: List.wrap(values)
 
+  defp type_ok?(:atom, %UnseenAtom{}), do: true
   defp type_ok?(:atom, value), do: is_atom(value) and not is_boolean(value)
   defp type_ok?(:boolean, value), do: is_boolean(value)
   defp type_ok?(:string, value), do: is_binary(value)
@@ -238,6 +277,18 @@ defmodule AshRules.Ir.Fact do
   defp one_of_ok?(nil, _value), do: true
   defp one_of_ok?(one_of, value), do: Enum.member?(one_of, value)
 
+  defp resolve_one_of(one_of, value) do
+    case Enum.find(one_of, &(Atom.to_string(&1) == value)) do
+      nil ->
+        {:error,
+         "value #{inspect(value)} is outside one_of #{inspect(one_of)}. " <>
+           "Use one of the declared values"}
+
+      atom ->
+        {:ok, atom}
+    end
+  end
+
   defp closed_member(field, value, names, values) do
     cond do
       is_binary(value) and is_map_key(names, value) -> {:ok, Map.fetch!(names, value)}
@@ -247,12 +298,16 @@ defmodule AshRules.Ir.Fact do
   end
 
   @doc false
-  # The one place the codec makes an atom from an open name: a fact name, a
-  # `one_of` value, a dependency, a variable name, or the value of an `:atom` fact
-  # with no `one_of`. These are the vocabulary a bundle introduces, so no allow-list
-  # exists to look them up in, and requiring them to be atoms already would make
-  # decoding depend on which modules a node has loaded. Admission is a trusted
-  # control-plane boundary (the bundle is signed via its content hash).
+  # The one place the codec makes an atom from an open name, reached only while
+  # admitting a bundle: a fact name, a `one_of` value or a dependency
+  # (`from_json/1`); a variable name, or a predicate name when no fact schema is
+  # given (`AshRules.Ir.Predicate.from_json/2`); and a predicate literal of an
+  # `:atom` fact with no `one_of` (`decode_literal/2`). These are the vocabulary a
+  # bundle introduces, so no allow-list exists to look them up in, and requiring
+  # them to be atoms already would make decoding depend on which modules a node
+  # has loaded. Admission is a trusted control-plane boundary (the bundle is
+  # signed via its content hash). Runtime fact values never reach here: they go
+  # through `decode_value/2`.
   @spec open_name(String.t()) :: atom()
   def open_name(value) when is_binary(value), do: String.to_atom(value)
 

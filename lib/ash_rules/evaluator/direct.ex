@@ -434,6 +434,7 @@ defmodule AshRules.Evaluator.Direct do
   end
 
   defp render_value(value) when is_binary(value), do: value
+  defp render_value(%AshRules.Ir.UnseenAtom{name: name}), do: name
 
   defp render_value(value) when is_atom(value) and not is_boolean(value),
     do: Atom.to_string(value)
