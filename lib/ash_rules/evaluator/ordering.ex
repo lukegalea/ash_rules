@@ -21,5 +21,6 @@ defmodule AshRules.Evaluator.Ordering do
   def term_key(value) when is_number(value), do: {0, value}
   def term_key(value) when is_binary(value), do: {1, value}
   def term_key(value) when is_atom(value), do: {2, Atom.to_string(value)}
+  def term_key(%AshRules.Ir.UnseenAtom{name: name}), do: {2, name}
   def term_key(value), do: {3, inspect(value)}
 end
