@@ -115,6 +115,10 @@ Nothing has been released yet. Everything below is the initial body of work.
 
 ### Bug Fixes:
 
+- The Wongi adapter's fixed pool of 256 variable names carries the Iron Law 10
+  compile-time marker, so the law's interpolated-atom check passes with
+  ash_agent_tools 9140b0dd (AST-193).
+
 - The direct evaluator binds one variable in both positions of a `has` clause
   (`has(var(:s), :mirror, var(:s))`) only when the subject and the value are
   equal, as the Wongi adapter does; it used to take the value's binding.
