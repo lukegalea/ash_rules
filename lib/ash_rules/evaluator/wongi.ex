@@ -54,7 +54,13 @@ if Code.ensure_loaded?(Wongi.Engine) do
 
     # Wongi variable names, by position. Atoms made once, at compile time.
     @var_pool_size 256
-    @var_pool List.to_tuple(for i <- 0..(@var_pool_size - 1), do: :"ash_rules_var_#{i}")
+    var_names =
+      for i <- 0..(@var_pool_size - 1) do
+        # law-10: compile-time — a fixed pool of 256 Wongi variable names
+        :"ash_rules_var_#{i}"
+      end
+
+    @var_pool List.to_tuple(var_names)
 
     @impl AshRules.Evaluator
     def evaluate(%Bundle{} = bundle, facts, opts) do
