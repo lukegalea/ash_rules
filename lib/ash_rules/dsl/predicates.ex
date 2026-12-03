@@ -10,7 +10,8 @@ defmodule AshRules.Dsl.Predicates do
     position binds on first match and unifies thereafter.
   * `neg(subject, predicate, value)` — the fact must not exist. Variables in a
     `neg` must already be bound (absence cannot bind).
-  * `var(name)` — a variable reference.
+  * `var(name)` — a variable reference. The name may be an atom or a string,
+    and is held as a string.
 
   `when_requires/2..16` and `fails_when/2..16` are the clause shorthands from
   the rule grammar: each expands to the per-predicate entities under
@@ -21,16 +22,16 @@ defmodule AshRules.Dsl.Predicates do
   alias AshRules.Ir.Var
 
   @doc "Requires the fact `{subject, predicate, value}` to exist."
-  @spec has(term() | Var.t(), atom(), term() | Var.t()) :: Predicate.t()
+  @spec has(term() | Var.t(), atom() | String.t(), term() | Var.t()) :: Predicate.t()
   def has(subject, name, value), do: Predicate.new(:has, subject, name, value)
 
   @doc "Requires the fact `{subject, predicate, value}` to be absent."
-  @spec neg(term() | Var.t(), atom(), term() | Var.t()) :: Predicate.t()
+  @spec neg(term() | Var.t(), atom() | String.t(), term() | Var.t()) :: Predicate.t()
   def neg(subject, name, value), do: Predicate.new(:neg, subject, name, value)
 
   @doc "Declares a variable reference for use in `has/3` and `neg/3`."
-  @spec var(atom()) :: Var.t()
-  def var(name) when is_atom(name), do: Var.new(name)
+  @spec var(atom() | String.t()) :: Var.t()
+  def var(name), do: Var.new(name)
 
   for arity <- 0..16 do
     args = Macro.generate_arguments(arity, __MODULE__)

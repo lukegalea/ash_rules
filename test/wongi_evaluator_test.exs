@@ -90,12 +90,12 @@ defmodule AshRules.Evaluator.WongiTest do
 
       finding = Enum.find(wongi.requirements, &(&1.rule_id == "acct.balance_frozen"))
       assert finding.outcome == :noncompliant
-      assert finding.bindings == [%{account: :checking}]
+      assert finding.bindings == [%{"account" => :checking}]
       assert finding.message == "account checking holds a non-zero balance while suspended"
 
       assert finding.consumed_facts == [
-               {:checking, :owner, :customer},
-               {:customer, :status, :suspended}
+               {:checking, "owner", "customer"},
+               {:customer, "status", "suspended"}
              ]
     end
 
@@ -110,7 +110,7 @@ defmodule AshRules.Evaluator.WongiTest do
 
       kyc = Enum.find(wongi.requirements, &(&1.rule_id == "kyc.valid_required"))
       assert kyc.outcome == :unknown
-      assert kyc.missing_facts == [{:customer, :has_valid_kyc, true}]
+      assert kyc.missing_facts == [{:customer, "has_valid_kyc", true}]
     end
 
     test "refuses facts that are not in the schema, identically" do
@@ -140,24 +140,52 @@ defmodule AshRules.Evaluator.WongiTest do
 
       assert MapSet.size(findings.(engine)) == 1
 
-      # retract a supporting premise: the finding goes with it
-      engine = Engine.retract(engine, {:checking, :owner, :customer})
+      # retract a supporting premise: the finding goes with it. The engine holds the
+      # IR's representation: string predicate names, `:atom` values as strings.
+      engine = Engine.retract(engine, {:checking, "owner", "customer"})
       assert MapSet.size(findings.(engine)) == 0
 
       # re-asserting the premise re-derives the finding
-      engine = Engine.assert(engine, {:checking, :owner, :customer})
+      engine = Engine.assert(engine, {:checking, "owner", "customer"})
       assert MapSet.size(findings.(engine)) == 1
 
       # asserting the negated fact (balance reaching zero) also kills it
-      engine = Engine.assert(engine, {:checking, :balance, 0})
+      engine = Engine.assert(engine, {:checking, "balance", 0})
       assert MapSet.size(findings.(engine)) == 0
+    end
+
+    test "variable names are strings; the engine's own names come from a fixed pool" do
+      alias AshRules.Ir.{Bundle, Fact, OutcomeDeclaration, Predicate, Rule, Var}
+
+      rule = fn id, var_count ->
+        Rule.new(
+          id: id,
+          name: id,
+          severity: :low,
+          applicability:
+            for(i <- 1..var_count, do: Predicate.new(:has, Var.new("v#{i}"), "flag", true)),
+          outcome: OutcomeDeclaration.new(:noncompliant, id)
+        )
+      end
+
+      schema = [Fact.new("flag", :boolean)]
+
+      assert {:ok, %{requirements: [%{bindings: [binding]}]}} =
+               @adapter.evaluate(Bundle.new([rule.("r", 3)], schema), [{"s", "flag", true}], [])
+
+      assert binding == %{"v1" => "s", "v2" => "s", "v3" => "s"}
+
+      assert {:error, message} =
+               @adapter.evaluate(Bundle.new([rule.("big", 257)], schema), [], [])
+
+      assert message =~ ~s(rule "big" uses 257 distinct variables)
     end
 
     test "derived facts are retracted when their support disappears" do
       {:ok, %{engine: engine}} = @adapter.engine(@bundle, @violation_facts)
       assert MapSet.size(Engine.select(engine, {"acct.balance_frozen", :finding, :_})) == 1
 
-      engine = Engine.retract(engine, {:checking, :owner, :customer})
+      engine = Engine.retract(engine, {:checking, "owner", "customer"})
       assert MapSet.size(Engine.select(engine, {"acct.balance_frozen", :finding, :_})) == 0
     end
   else

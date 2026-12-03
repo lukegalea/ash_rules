@@ -79,27 +79,40 @@ defmodule AshRules.IrCodecAtomsTest do
 
     test "every predicate op round-trips" do
       for op <- [:has, :neg] do
-        predicate = Predicate.new(op, "customer", :status, :active)
-        fact_types = %{status: Fact.new(:status, :atom, one_of: [:active])}
+        predicate = Predicate.new(op, "customer", :status, "active")
+        fact_types = %{"status" => Fact.new(:status, :atom, one_of: [:active])}
 
         assert {:ok, ^predicate} = Predicate.from_json(Predicate.to_json(predicate), fact_types)
       end
     end
 
-    test "one_of values, atom values, dependencies and variables round-trip" do
+    test "one_of values, atom values, dependencies and variables round-trip as strings" do
       fact = Fact.new(:status, :atom, one_of: [:active, :suspended], dependencies: [:has_kyc])
+
+      assert %Fact{name: "status", one_of: ["active", "suspended"], dependencies: ["has_kyc"]} =
+               fact
+
       assert {:ok, ^fact} = Fact.from_json(Fact.to_json(fact))
 
-      for value <- [:active, :suspended] do
-        assert {:ok, ^value} = Fact.decode_value(fact, Atom.to_string(value))
+      for value <- ["active", "suspended"] do
+        assert {:ok, ^value} = Fact.decode_value(fact, value)
       end
 
-      assert {:ok, :suspended} = Fact.decode_value(:atom, "suspended")
+      assert {:ok, "suspended"} = Fact.decode_value(:atom, "suspended")
 
-      predicate = Predicate.new(:has, %Var{name: :account}, :status, :active)
+      predicate = Predicate.new(:has, Var.new(:account), :status, "active")
+      assert %Predicate{name: "status", subject: %Var{name: "account"}} = predicate
 
       assert {:ok, ^predicate} =
-               Predicate.from_json(Predicate.to_json(predicate), %{status: fact})
+               Predicate.from_json(Predicate.to_json(predicate), %{"status" => fact})
+    end
+
+    test "a string one_of on a :string fact round-trips and is checked" do
+      fact = Fact.new(:answer, :string, one_of: ["yes", "no"])
+      assert {:ok, ^fact} = Fact.from_json(Fact.to_json(fact))
+      assert {:ok, "yes"} = Fact.decode_value(fact, "yes")
+      assert {:error, message} = Fact.decode_value(fact, "maybe")
+      assert message =~ ~s(is outside one_of ["yes", "no"])
     end
   end
 
@@ -147,14 +160,11 @@ defmodule AshRules.IrCodecAtomsTest do
   end
 
   describe "open names" do
-    # The vocabulary a bundle introduces has no allow-list, so it decodes on a node
-    # that has never seen it (a dev node that loads modules lazily, say), through the
-    # one baselined `Fact.open_name/1`.
-    test "decode on a node where they are not atoms yet" do
+    test "decode to strings and make no atoms" do
       fresh = fn -> "open_name_#{System.unique_integer([:positive])}" end
-      [name, value, dependency, variable, bare, atom_value] = for _ <- 1..6, do: fresh.()
+      [name, value, dependency, variable, bare, atom_value] = names = for _ <- 1..6, do: fresh.()
 
-      assert {:ok, %Fact{name: fact_name, one_of: [one_of], dependencies: [dep]}} =
+      assert {:ok, %Fact{name: ^name, one_of: [^value], dependencies: [^dependency]}} =
                Fact.from_json(%{
                  "name" => name,
                  "type" => "atom",
@@ -162,23 +172,20 @@ defmodule AshRules.IrCodecAtomsTest do
                  "dependencies" => [dependency]
                })
 
-      assert {Atom.to_string(fact_name), Atom.to_string(one_of), Atom.to_string(dep)} ==
-               {name, value, dependency}
+      status = Fact.new(:status, :atom)
 
-      assert {:ok, %Predicate{subject: %Var{name: var}}} =
+      assert {:ok, %Predicate{subject: %Var{name: ^variable}, value: ^atom_value}} =
                Predicate.from_json(
                  %{
                    "op" => "has",
                    "subject" => %{"var" => variable},
                    "name" => "status",
-                   "value" => "active"
+                   "value" => atom_value
                  },
-                 %{status: Fact.new(:status, :atom, one_of: [:active])}
+                 %{"status" => status}
                )
 
-      assert Atom.to_string(var) == variable
-
-      assert {:ok, %Predicate{name: bare_name}} =
+      assert {:ok, %Predicate{name: ^bare}} =
                Predicate.from_json(%{
                  "op" => "has",
                  "subject" => "c",
@@ -186,10 +193,85 @@ defmodule AshRules.IrCodecAtomsTest do
                  "value" => 1
                })
 
-      assert Atom.to_string(bare_name) == bare
-      assert {:ok, decoded} = Fact.decode_literal(:atom, atom_value)
-      assert Atom.to_string(decoded) == atom_value
+      for name <- names do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+      end
     end
+
+    test "decoding and evaluating fresh names leaves the atom count flat" do
+      # Once to load every module the path passes through: loading a module adds its
+      # own atoms, which is not what this measures.
+      decode_and_evaluate(fresh_names(1))
+
+      # The atom count is VM-wide, and another process (the test formatter, the
+      # logger) can load a module mid-measurement. A codec that made atoms would add
+      # them on every attempt, so one clean attempt out of three is proof.
+      attempts =
+        for _attempt <- 1..3 do
+          names = fresh_names(100)
+          before = :erlang.system_info(:atom_count)
+          decode_and_evaluate(names)
+          delta = :erlang.system_info(:atom_count) - before
+
+          for name <- names do
+            assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+          end
+
+          delta
+        end
+
+      assert 0 in attempts, "atom count grew on every attempt: #{inspect(attempts)}"
+    end
+  end
+
+  defp fresh_names(count),
+    do: for(_ <- 1..count, do: "fresh_#{System.unique_integer([:positive])}")
+
+  # One bundle per name, whose fact name, one_of value, dependency, variable name and
+  # `:atom` literal are all that name, decoded and evaluated by every evaluator over
+  # facts that use it.
+  defp decode_and_evaluate(names) do
+    for name <- names do
+      json = %{
+        "fact_schema" => [
+          %{"name" => name, "type" => "atom", "one_of" => [name], "dependencies" => [name]},
+          %{"name" => "tag", "type" => "atom"}
+        ],
+        "rules" => [
+          %{
+            "id" => "fresh",
+            "name" => "fresh",
+            "severity" => "low",
+            "message" => "%{#{name}}",
+            "applicability" => [
+              %{"op" => "has", "subject" => %{"var" => name}, "name" => name, "value" => name}
+            ],
+            "failure_conditions" => [
+              %{"op" => "neg", "subject" => %{"var" => name}, "name" => "tag", "value" => name}
+            ],
+            "outcome" => %{"outcome" => "noncompliant", "gap" => "fresh"}
+          }
+        ]
+      }
+
+      assert {:ok, bundle} = Ir.decode(Jason.encode!(json))
+
+      for evaluator <- evaluators() do
+        assert {:ok, result} =
+                 AshRules.evaluate(bundle, [{"s", name, name}, {"s", "tag", "other_#{name}"}],
+                   evaluator: evaluator
+                 )
+
+        assert [%{outcome: :noncompliant, message: "s", bindings: [%{^name => "s"}]}] =
+                 result.requirements
+      end
+    end
+  end
+
+  defp evaluators do
+    if Code.ensure_loaded?(Wongi.Engine),
+      do: [AshRules.Evaluator.Direct, AshRules.Evaluator.Wongi],
+      else: [AshRules.Evaluator.Direct]
   end
 
   describe "existing fixtures" do
@@ -207,14 +289,10 @@ defmodule AshRules.IrCodecAtomsTest do
         bundle = module.__bundle__()
         assert bundle.content_hash == hash
 
-        # Subjects stay opaque on the wire (an atom subject comes back a string), so
-        # the decoded bundle is compared on its schema, its canonical form and its
-        # hash, and must be a fixed point from the first decode on.
-        assert {:ok, %Bundle{} = decoded} = Ir.decode(Ir.encode!(bundle))
-        assert decoded.fact_schema == bundle.fact_schema
-        assert Ir.encode!(decoded) == Ir.encode!(bundle)
-        assert decoded.content_hash == hash
-        assert {:ok, ^decoded} = Ir.decode(Ir.encode!(decoded))
+        # Term for term. Subjects are opaque and travel as JSON, so an atom subject
+        # comes back a string; nothing else differs.
+        assert Ir.decode(Ir.encode!(bundle)) == {:ok, json_subjects(bundle)}
+        assert {:ok, %Bundle{content_hash: ^hash}} = Ir.decode(Ir.encode!(bundle))
       end
     end
 
@@ -226,6 +304,29 @@ defmodule AshRules.IrCodecAtomsTest do
 
       assert {:ok, ^bundle} = Ir.decode(Ir.encode!(bundle))
     end
+  end
+
+  defp json_subjects(%Bundle{} = bundle) do
+    subject = fn
+      %Var{} = var -> var
+      atom when is_atom(atom) and atom not in [nil, true, false] -> Atom.to_string(atom)
+      other -> other
+    end
+
+    predicates =
+      &Enum.map(&1, fn predicate -> %{predicate | subject: subject.(predicate.subject)} end)
+
+    %{
+      bundle
+      | rules:
+          Enum.map(bundle.rules, fn rule ->
+            %{
+              rule
+              | applicability: predicates.(rule.applicability),
+                failure_conditions: predicates.(rule.failure_conditions)
+            }
+          end)
+    }
   end
 
   # One malformed input per place the codec reads a closed name, or resolves a name
@@ -251,9 +352,10 @@ defmodule AshRules.IrCodecAtomsTest do
       {fact.(%{"type" => unknown}), "type #{inspect(unknown)} is not one of"},
       {fact.(%{"cardinality" => unknown}), "cardinality #{inspect(unknown)} is not one of"},
       {fact.(%{"missing" => unknown}), "missing #{inspect(unknown)} is not one of"},
-      {predicate.(%{"name" => unknown}), "predicate :#{unknown} is not in the fact schema"},
+      {predicate.(%{"name" => unknown}),
+       "predicate #{inspect(unknown)} is not in the fact schema"},
       {predicate.(%{"value" => unknown}),
-       "value #{inspect(unknown)} is outside one_of [:active]"},
+       ~s(value #{inspect(unknown)} is outside one_of ["active"])},
       {{:bundle, %{@bundle_json | "combining" => unknown}},
        "combining #{inspect(unknown)} is not one of"},
       {{:bundle,

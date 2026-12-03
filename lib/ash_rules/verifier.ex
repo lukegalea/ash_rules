@@ -104,8 +104,8 @@ defmodule AshRules.Verifier do
     end
   end
 
-  defp one_of_errors(rule, _predicate, %{type: :atom, one_of: one_of} = fact, value)
-       when one_of != nil and not is_struct(value, Var) do
+  defp one_of_errors(rule, _predicate, %{type: type, one_of: one_of} = fact, value)
+       when type in [:atom, :string] and one_of != nil and not is_struct(value, Var) do
     if value in one_of do
       []
     else
@@ -121,7 +121,7 @@ defmodule AshRules.Verifier do
   defp one_of_hint(%{one_of: nil}), do: ""
   defp one_of_hint(%{one_of: one_of}), do: " (one_of: #{inspect(one_of)})"
 
-  defp type_description(%{type: :atom, one_of: one_of}) when one_of != nil,
+  defp type_description(%{one_of: one_of}) when one_of != nil,
     do: "declared one_of"
 
   defp type_description(%{type: type}), do: Atom.to_string(type)

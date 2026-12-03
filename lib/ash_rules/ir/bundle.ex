@@ -47,11 +47,16 @@ defmodule AshRules.Ir.Bundle do
 
   Spark compiler metadata (`__spark_metadata__`) is stripped: the IR is pure
   data, and the metadata must not leak into hashes or wire forms.
+
+  Open names given as atoms are converted to strings here (fact names, `one_of`
+  values, dependencies, predicate names, variable names), and so is an atom
+  literal in the value position of a predicate on an `:atom` fact. The bundle
+  holds no open name as an atom, whichever door its parts came through.
   """
   @spec new([Rule.t()], FactSchema.t() | [AshRules.Ir.Fact.t()], keyword()) :: t()
   def new(rules, fact_schema, opts \\ []) do
     fact_schema = normalize_schema(fact_schema)
-    rules = rules |> Enum.sort_by(& &1.id) |> Enum.map(&normalize_rule/1)
+    rules = rules |> Enum.sort_by(& &1.id) |> Enum.map(&normalize_rule(&1, fact_schema))
 
     bundle = %__MODULE__{
       rules: rules,
@@ -118,8 +123,8 @@ defmodule AshRules.Ir.Bundle do
 
   def from_json(_), do: {:error, "a bundle must be an object with rules and fact_schema"}
 
-  # Each predicate name maps to its whole entry, so `one_of` values resolve against
-  # the declared vocabulary rather than the atom table.
+  # Each predicate name maps to its whole entry, so `one_of` values are checked
+  # against the declared vocabulary.
   defp fact_types(%FactSchema{facts: facts}) do
     Map.new(facts, fn %Fact{name: name} = fact -> {name, fact} end)
   end
@@ -152,23 +157,35 @@ defmodule AshRules.Ir.Bundle do
   end
 
   defp normalize_schema(%FactSchema{} = schema),
-    do: %{schema | facts: Enum.map(schema.facts, &normalize_fact/1)}
+    do: FactSchema.new(Enum.map(schema.facts, &normalize_fact/1))
 
   defp normalize_schema(facts), do: FactSchema.new(Enum.map(facts, &normalize_fact/1))
 
-  defp normalize_fact(%Fact{} = fact), do: drop_metadata(fact)
+  defp normalize_fact(%Fact{} = fact), do: fact |> drop_metadata() |> Fact.normalize()
 
-  defp normalize_rule(%Rule{} = rule) do
+  @doc false
+  # The normalization `new/3` applies to each rule, for the DSL verifier, which
+  # checks rules in declaration order before they are bundled.
+  @spec normalize_rule(Rule.t(), FactSchema.t()) :: Rule.t()
+  def normalize_rule(%Rule{} = rule, %FactSchema{} = schema) do
     %{
       rule
-      | applicability: Enum.map(rule.applicability, &normalize_predicate/1),
-        failure_conditions: Enum.map(rule.failure_conditions, &normalize_predicate/1),
+      | applicability: Enum.map(rule.applicability, &normalize_predicate(&1, schema)),
+        failure_conditions: Enum.map(rule.failure_conditions, &normalize_predicate(&1, schema)),
         outcome: normalize_outcome(rule.outcome)
     }
   end
 
-  defp normalize_predicate(%Predicate{} = predicate), do: drop_metadata(predicate)
-  defp normalize_predicate(other), do: other
+  defp normalize_predicate(%Predicate{} = predicate, schema) do
+    predicate = predicate |> drop_metadata() |> Predicate.normalize()
+
+    case FactSchema.fetch(schema, predicate.name) do
+      {:ok, fact} -> Predicate.normalize(predicate, fact)
+      :error -> predicate
+    end
+  end
+
+  defp normalize_predicate(other, _schema), do: other
 
   defp normalize_outcome(%OutcomeDeclaration{} = outcome), do: drop_metadata(outcome)
   defp normalize_outcome(other), do: other

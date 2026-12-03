@@ -37,7 +37,7 @@ defmodule AshRules.DslTest do
       assert rule.outcome.outcome == :noncompliant
       assert rule.outcome.gap == "kyc.valid_required"
       assert length(rule.applicability) == 2
-      assert [%{op: :neg, name: :has_valid_kyc, value: true}] = rule.failure_conditions
+      assert [%{op: :neg, name: "has_valid_kyc", value: true}] = rule.failure_conditions
     end
 
     test "Info accessors read the compiled DSL" do
@@ -55,7 +55,7 @@ defmodule AshRules.DslTest do
       assert Info.combining(module) == :deny_overrides
 
       assert Info.fact_schema(module).facts |> Enum.map(& &1.name) ==
-               [:balance, :has_valid_kyc, :jurisdiction, :owner, :reviewed_at, :status]
+               ["balance", "has_valid_kyc", "jurisdiction", "owner", "reviewed_at", "status"]
     end
 
     test "bundle!/1 raises on a non-rule-set module with the fix" do
@@ -92,6 +92,80 @@ defmodule AshRules.DslTest do
       end
 
       assert HashA.__bundle__().content_hash == HashB.__bundle__().content_hash
+    end
+
+    test "open names written as atoms or strings compile to the same bundle of strings" do
+      defmodule NamesAsAtoms do
+        use AshRules
+
+        fact_schema do
+          fact(:status, :atom, one_of: [:active, :closed], dependencies: [:owner])
+          fact(:owner, :atom)
+        end
+
+        rule "linked", id: "n.linked", severity: :low, message: "%{account}" do
+          when_requires(has(var(:account), :owner, :customer))
+          fails_when(has(var(:account), :status, :closed))
+          outcome(:noncompliant, gap: "n.linked")
+        end
+      end
+
+      defmodule NamesAsStrings do
+        use AshRules
+
+        fact_schema do
+          fact("status", :atom, one_of: ["active", "closed"], dependencies: ["owner"])
+          fact("owner", :atom)
+        end
+
+        rule "linked", id: "n.linked", severity: :low, message: "%{account}" do
+          when_requires(has(var("account"), "owner", "customer"))
+          fails_when(has(var("account"), "status", "closed"))
+          outcome(:noncompliant, gap: "n.linked")
+        end
+      end
+
+      bundle = NamesAsAtoms.__bundle__()
+      assert bundle == NamesAsStrings.__bundle__()
+
+      assert [
+               %{name: "owner", one_of: nil},
+               %{name: "status", one_of: ["active", "closed"], dependencies: ["owner"]}
+             ] = bundle.fact_schema.facts
+
+      assert [%{applicability: [applicability], failure_conditions: [failure]}] = bundle.rules
+      assert %{subject: %AshRules.Ir.Var{name: "account"}, name: "owner"} = applicability
+      assert applicability.value == "customer"
+      assert failure.value == "closed"
+
+      facts = [{"a1", :owner, :customer}, {"a1", :status, :closed}]
+
+      assert {:ok, %{requirements: [%{outcome: :noncompliant, bindings: [%{"account" => "a1"}]}]}} =
+               AshRules.evaluate(bundle, facts)
+    end
+
+    test "one_of constrains a :string fact" do
+      defmodule StringOneOf do
+        use AshRules
+
+        fact_schema do
+          fact(:answer, :string, one_of: ["yes", "no"])
+        end
+
+        rule "no", id: "s.no", severity: :low do
+          fails_when(has(:customer, :answer, "no"))
+          outcome(:noncompliant, gap: "s.no")
+        end
+      end
+
+      bundle = StringOneOf.__bundle__()
+      assert [%{type: :string, one_of: ["yes", "no"]}] = bundle.fact_schema.facts
+
+      assert {:ok, %{overall: :noncompliant}} =
+               AshRules.evaluate(bundle, [{:customer, :answer, "no"}])
+
+      assert {:error, message} = AshRules.evaluate(bundle, [{:customer, :answer, "maybe"}])
+      assert message =~ ~s(one_of: ["yes", "no"])
     end
 
     test "combining defaults to deny_overrides and accepts explicit algorithms" do
@@ -163,8 +237,8 @@ defmodule AshRules.DslTest do
         end
         """)
 
-      assert output =~ "rule \"x.r\": predicate :nonsense is not in the fact schema"
-      assert output =~ "Declare it in fact_schema with `fact :nonsense, :type`"
+      assert output =~ ~s(rule "x.r": predicate "nonsense" is not in the fact schema)
+      assert output =~ ~s(Declare it in fact_schema with `fact "nonsense", :type`)
     end
 
     @tag :dsl_negative
@@ -185,7 +259,7 @@ defmodule AshRules.DslTest do
         end
         """)
 
-      assert output =~ "predicate :flag value \"yes\" does not type-check against :boolean"
+      assert output =~ ~s(predicate "flag" value "yes" does not type-check against :boolean)
       assert output =~ "Use a boolean value"
     end
 
@@ -208,7 +282,7 @@ defmodule AshRules.DslTest do
         """)
 
       assert output =~
-               "value :deleted does not type-check against :atom (one_of: [:active, :suspended])"
+               ~s{value "deleted" does not type-check against :atom (one_of: ["active", "suspended"])}
     end
 
     @tag :dsl_negative
@@ -230,7 +304,7 @@ defmodule AshRules.DslTest do
         end
         """)
 
-      assert output =~ "variable :account is used before it is bound"
+      assert output =~ ~s(variable "account" is used before it is bound)
       assert output =~ "Bind it with an earlier has(...) clause in when_requires"
     end
 
@@ -342,7 +416,7 @@ defmodule AshRules.DslTest do
         """)
 
       assert output =~ "fact with type :boolean declares one_of [true]"
-      assert output =~ "declare the fact as `:atom` or drop the one_of"
+      assert output =~ "one_of constrains `:atom` and `:string` facts"
     end
 
     @tag :dsl_negative
@@ -363,7 +437,7 @@ defmodule AshRules.DslTest do
         end
         """)
 
-      assert output =~ "fact :flag is declared more than once"
+      assert output =~ ~s(fact "flag" is declared more than once)
     end
 
     @tag :dsl_negative

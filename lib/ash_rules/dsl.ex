@@ -32,21 +32,31 @@ defmodule AshRules.Dsl do
     name: :fact,
     target: Fact,
     args: [:name, :type],
-    describe: "Declares one predicate of the fact schema.",
+    transform: {AshRules.Dsl.Build, :fact, []},
+    describe: """
+    Declares one predicate of the fact schema. Names and `one_of` values may be
+    written as atoms or strings; the IR holds them as strings.
+    """,
     examples: [
       "fact :status, :atom, one_of: [:active, :suspended]",
       "fact :has_valid_kyc, :boolean, missing: :unknown"
     ],
     schema: [
-      name: [type: :atom, required: true, doc: "The predicate name."],
+      name: [
+        type: {:or, [:atom, :string]},
+        required: true,
+        doc: "The predicate name. Held as a string."
+      ],
       type: [
         type: {:in, Fact.types()},
         required: true,
         doc: "The value type. Fact values and rule predicates are checked against it."
       ],
       one_of: [
-        type: {:wrap_list, :atom},
-        doc: "For `:atom` facts: the closed vocabulary of allowed values."
+        type: {:wrap_list, {:or, [:atom, :string]}},
+        doc:
+          "For `:atom` and `:string` facts: the closed vocabulary of allowed values. " <>
+            "Held as strings."
       ],
       cardinality: [
         type: {:in, Fact.cardinalities()},
@@ -64,9 +74,9 @@ defmodule AshRules.Dsl do
       description: [type: :string, doc: "What the fact means."],
       source: [type: :string, doc: "Where the fact comes from."],
       dependencies: [
-        type: {:wrap_list, :atom},
+        type: {:wrap_list, {:or, [:atom, :string]}},
         default: [],
-        doc: "Predicates expected alongside this one."
+        doc: "Predicates expected alongside this one. Held as strings."
       ],
       sensitive?: [type: :boolean, default: false, doc: "The value is PII or a secret."],
       tenant_scoped?: [type: :boolean, default: false, doc: "Values differ per tenant."]

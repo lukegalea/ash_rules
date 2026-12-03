@@ -196,7 +196,9 @@ without touching a rule; version a rule set without touching an evaluator.
   matter which door the rules came through. Every bundle carries a SHA-256
   content hash over canonical JSON; results pin the hash, so a finding always
   names the exact rules that produced it. The canonical form of a saved
-  filter or segment is this IR.
+  filter or segment is this IR. Open names (fact names, `one_of` values,
+  variable names, `:atom` fact values) are strings in the IR, so decoding a
+  bundle or a fact never makes an atom.
 * **The set evaluator** (`AshRules.Evaluator.Set`) — IR predicates compiled
   into Ash queries over facts, returning the `in` / `out` / `unknown`
   partition per ADR 0048. Refusals are compile-time and name the fix; v0 set
@@ -226,10 +228,13 @@ without touching a rule; version a rule set without touching an evaluator.
 An `AshRules.Result` per bundle evaluation:
 
 * one **requirement** per rule: outcome, severity, gap (the combining
-  metadata), rendered message, variable bindings;
+  metadata), rendered message, variable bindings (keyed by variable name, a
+  string);
 * **provenance**: the working-memory facts each fired requirement consumed,
   and the ground probes checked against absence — the auditor's chain from
-  rule revision to control mapping to consumed facts;
+  rule revision to control mapping to consumed facts. Triples carry the
+  predicate name as a string, and an `:atom` fact's value as a string:
+  `{:customer, "status", "active"}`;
 * **derived facts** — findings materialized as triples, deterministic and
   index-stable;
 * **missing facts** — the absences the schema says must be surfaced;

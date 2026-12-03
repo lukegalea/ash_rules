@@ -14,7 +14,9 @@ SPDX-License-Identifier: MIT
 
 Facts are `{subject, predicate, value}` triples validated against the bundle's
 fact schema before anything evaluates: a fact whose predicate is undeclared or
-whose value violates the schema is an error, never a silent mismatch. `opts`
+whose value violates the schema is an error, never a silent mismatch. The
+predicate name may be given as an atom or a string, and so may the value of
+an `:atom` fact; working memory and every result hold both as strings. `opts`
 may carry `:evaluator` (through `AshRules.evaluate/3`) and a `:seed`, which is
 recorded on the result as an audit marker.
 
@@ -46,7 +48,14 @@ cannot disagree on.
 Generated facts are retracted automatically when their support disappears:
 retract a premise, assert the contradicting fact, and the finding goes with
 it. `AshRules.Evaluator.Wongi.engine/2` hands you the live engine (keyed by
-domain rule id) for interactive truth maintenance.
+domain rule id) for interactive truth maintenance. Assert and retract triples
+in the IR's spelling — `{:checking, "owner", "customer"}`, not
+`{:checking, :owner, :customer}` — since the engine does not convert them.
+
+Wongi names variables with atoms. The adapter numbers each rule's variables
+and gives them atoms from a fixed pool made at compile time, then translates
+bindings back to the IR's string names, so evaluation makes no atoms. A rule
+with more than 256 distinct variables is refused by this adapter.
 
 The module only compiles when `wongi_engine` is loadable. Hosts without it get
 a stub returning `{:error, :wongi_not_available}` — never a missing-module
@@ -79,8 +88,9 @@ membership.unknown #=> subjects no fact decides
 a fact resource module. On the resource path the predicates compile into Ash
 queries — the probed-fact rows and the any-value rows per probe — run through
 `Ash.read/2` with `opts` forwarded, so policies apply as for any read. The
-resource contract is three attributes: `subject`, `predicate` (the string
-spelling of the IR name) and `value`.
+resource contract is three attributes: `subject`, `predicate` (the IR name, a
+string) and `value`, with an `:atom` fact's value stored as a string, as the IR
+holds it. A probe written with an atom literal is compared as that string.
 
 Two invariants make it exact rather than approximate:
 

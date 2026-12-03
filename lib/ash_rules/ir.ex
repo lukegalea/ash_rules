@@ -13,14 +13,17 @@ defmodule AshRules.Ir do
   on this path and no persisted AST anywhere.
 
   The closed vocabularies (types, absence semantics, cardinality, ops, outcomes,
-  severities, combining algorithms) are looked up by name, and a predicate name
-  or `one_of` value is resolved against the bundle's own fact schema, so an
-  unknown string there is refused without making an atom. The names a fact
-  schema introduces (fact names, `one_of` values, dependencies), variable names
-  and `:atom` literals of a fact with no `one_of` are open, and become atoms in one
-  place, `AshRules.Ir.Fact.open_name/1`, which only bundle admission reaches.
-  Runtime fact values decode through `AshRules.Ir.Fact.decode_value/2`, which
-  never makes an atom.
+  severities, combining algorithms) are atoms, looked up by name, so an unknown
+  string there is refused without making an atom.
+
+  Open names are strings, in the compiled IR and the decoded one alike: fact
+  names, `one_of` values, dependencies, variable names (`AshRules.Ir.Var`) and the
+  values of `:atom` facts. Decoding never makes an atom of any of them, so no rule
+  text, editor input or fact value can grow the atom table. The input edges (the
+  DSL, `AshRules.Ir.Fact.new/3`, `AshRules.Ir.Var.new/1`,
+  `AshRules.Ir.Predicate.new/4`, `AshRules.Ir.Bundle.new/3` and
+  `AshRules.Facts.prepare/2`) still accept an atom for any open name and convert
+  it with `name/1`, which is safe in that direction.
 
   Supported modules:
 
@@ -91,4 +94,28 @@ defmodule AshRules.Ir do
   """
   @spec values_equal?(term(), term()) :: boolean()
   def values_equal?(left, right), do: left === right
+
+  @doc """
+  The string form of an open name: an atom is converted with `Atom.to_string/1`
+  and a string passes through. `nil`, `true` and `false` are values, not names,
+  and are refused.
+
+  This is the one direction of conversion the IR makes: an atom becomes a string,
+  never the reverse.
+  """
+  @spec name(atom() | String.t()) :: String.t()
+  def name(name) when is_binary(name), do: name
+
+  def name(name) when is_atom(name) and name not in [nil, true, false],
+    do: Atom.to_string(name)
+
+  @doc false
+  # `name/1` for a value that may be no name at all (a fact triple's predicate
+  # position, say): anything that is not an atom name passes through unchanged, for
+  # the caller to refuse.
+  @spec maybe_name(term()) :: term()
+  def maybe_name(name) when is_atom(name) and name not in [nil, true, false],
+    do: Atom.to_string(name)
+
+  def maybe_name(other), do: other
 end

@@ -10,6 +10,7 @@ defmodule AshRules.Dsl.Verifiers.VerifyRules do
 
   use Spark.Dsl.Verifier
 
+  alias AshRules.Ir.Bundle
   alias AshRules.Ir.FactSchema
   alias AshRules.Ir.Rule
   alias AshRules.Verifier
@@ -23,10 +24,13 @@ defmodule AshRules.Dsl.Verifiers.VerifyRules do
       |> Transformer.get_entities([:fact_schema])
       |> FactSchema.new()
 
+    # Normalized as the bundle will hold them: atom literals of `:atom` facts are
+    # strings by the time they are checked against the schema's string `one_of`.
     rules =
       dsl_state
       |> Transformer.get_entities([:rules])
       |> Enum.filter(&match?(%Rule{}, &1))
+      |> Enum.map(&Bundle.normalize_rule(&1, schema))
 
     per_rule_errors =
       Enum.flat_map(rules, fn rule ->

@@ -236,12 +236,15 @@ defmodule AshRules.Evaluator.Direct do
 
       subject == :unbound ->
         # Subject variable: candidates are the predicate's facts, unified
-        # against whatever the value position resolves to.
+        # against whatever the value position resolves to. The value is
+        # dereferenced again after the subject binds, so one variable in both
+        # positions must match both.
         matches =
           memory
           |> Facts.with_predicate(predicate.name)
           |> Enum.flat_map(fn {candidate_subject, _name, candidate_value} = candidate ->
             with {:ok, map} <- unify(predicate.subject, subject, candidate_subject, map),
+                 value = deref(predicate.value, map),
                  {:ok, map} <- unify(predicate.value, value, candidate_value, map) do
               [{map, consumed ++ [candidate], probed}]
             else
@@ -412,29 +415,18 @@ defmodule AshRules.Evaluator.Direct do
   defp render_placeholder([], key), do: "%{#{key}}"
 
   defp render_placeholder(bindings, key) do
-    # Binding keys are IR variable names, which exist as atoms by the time a
-    # binding exists; an unknown placeholder is left in place, never turned
-    # into a new atom.
-    case String.to_existing_atom(key) do
-      atom when is_atom(atom) and atom != nil ->
-        if Enum.any?(bindings, &Map.has_key?(&1, atom)) do
-          bindings
-          |> Enum.map(&Map.fetch!(&1, atom))
-          |> Enum.uniq()
-          |> Enum.map_join(", ", &render_value/1)
-        else
-          "%{#{key}}"
-        end
-
-      _other ->
-        "%{#{key}}"
+    # Binding keys are the rules' variable names, which are strings.
+    if Enum.any?(bindings, &Map.has_key?(&1, key)) do
+      bindings
+      |> Enum.map(&Map.fetch!(&1, key))
+      |> Enum.uniq()
+      |> Enum.map_join(", ", &render_value/1)
+    else
+      "%{#{key}}"
     end
-  rescue
-    ArgumentError -> "%{#{key}}"
   end
 
   defp render_value(value) when is_binary(value), do: value
-  defp render_value(%AshRules.Ir.UnseenAtom{name: name}), do: name
 
   defp render_value(value) when is_atom(value) and not is_boolean(value),
     do: Atom.to_string(value)

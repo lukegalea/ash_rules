@@ -226,6 +226,25 @@ defmodule AshRules.SetEvaluatorTest do
       end
     end
 
+    test "an atom literal on an :atom fact matches the string a table stores" do
+      # A host's fact table holds an `:atom` fact's value as a string. The probe
+      # is written with an atom; the plan holds it as the string, so the strict
+      # re-check of each row matches.
+      FactRecords.seed!([{:s1, "owner", "customer"}, {:s2, "owner", "someone_else"}])
+
+      try do
+        assert {:ok, plan} = Set.compile(@schema, [has(var(), :owner, :customer)])
+        assert [%{name: "owner", value: "customer"}] = plan.probes
+
+        assert_partition(membership([has(var(), :owner, :customer)], @resource),
+          in: [:s1],
+          out: [:s2]
+        )
+      after
+        FactRecords.wipe!()
+      end
+    end
+
     test "an empty table partitions nothing" do
       assert_partition(membership([has(var(), :p_b, true)], @resource),
         in: [],

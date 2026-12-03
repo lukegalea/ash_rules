@@ -9,8 +9,14 @@ defmodule AshRules.Dsl.Build do
 
   alias AshRules.Dsl.PredicateRef
   alias AshRules.Dsl.RuleDraft
+  alias AshRules.Ir.Fact
   alias AshRules.Ir.Predicate
   alias AshRules.Ir.Rule
+
+  # Fact names, `one_of` values and dependencies may be written as atoms; the IR
+  # holds them as strings.
+  @spec fact(Fact.t()) :: {:ok, Fact.t()}
+  def fact(%Fact{} = fact), do: {:ok, Fact.normalize(fact)}
 
   @spec rule(RuleDraft.t()) :: {:ok, Rule.t()} | {:error, String.t()}
   def rule(%RuleDraft{} = draft) do

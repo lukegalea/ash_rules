@@ -17,14 +17,16 @@ recommended setting for hosts.
 
 ## Rules
 
-* **Unknown predicate** — `rule "kyc.required": predicate :nonsense is not in
-  the fact schema. Declare it in fact_schema with `fact :nonsense, :type``
-* **Value type mismatch** — `predicate :flag value "yes" does not type-check
+Names in these messages are strings, as the IR holds them.
+
+* **Unknown predicate** — `rule "kyc.required": predicate "nonsense" is not in
+  the fact schema. Declare it in fact_schema with `fact "nonsense", :type``
+* **Value type mismatch** — `predicate "flag" value "yes" does not type-check
   against :boolean. Use a boolean value`
-* **Closed vocabulary violation** — `predicate :status value :deleted does not
-  type-check against :atom (one_of: [:active, :suspended]). Use one of the
-  declared values`
-* **Unbound variable** — `variable :account is used before it is bound. Bind
+* **Closed vocabulary violation** — `predicate "status" value "deleted" does
+  not type-check against :atom (one_of: ["active", "suspended"]). Use a
+  declared one_of value`
+* **Unbound variable** — `variable "account" is used before it is bound. Bind
   it with an earlier has(...) clause in when_requires` (`neg` never binds:
   absence cannot bind)
 * **Missing severity** — `no severity declared. Add `severity: :low |
@@ -44,19 +46,19 @@ recommended setting for hosts.
 
 ## Fact schemas
 
-* **Duplicate fact** — `fact :flag is declared more than once. Remove the
+* **Duplicate fact** — `fact "flag" is declared more than once. Remove the
   duplicate declaration — one fact, one schema entry`
-* **`one_of` on a non-atom fact** — `fact with type :boolean declares one_of
-  [true]. one_of constrains `:atom` facts — declare the fact as `:atom` or
-  drop the one_of`
+* **`one_of` on a fact that is neither `:atom` nor `:string`** — `fact with
+  type :boolean declares one_of [true]. one_of constrains `:atom` and
+  `:string` facts — declare the fact as one of those or drop the one_of`
 * **Empty `one_of`** — list the allowed values or drop it
 * **Unknown type, missing semantics or cardinality** — validated against the
   supported domains
 
 ## Working memory
 
-* **Undeclared predicate** — `fact {:customer, :nonsense, 1}: predicate
-  :nonsense is not in the fact schema. Declare it with `fact :nonsense,
+* **Undeclared predicate** — `fact {:customer, "nonsense", 1}: predicate
+  "nonsense" is not in the fact schema. Declare it with `fact "nonsense",
   :type` in fact_schema, or drop the fact`
 * **Value violates the schema** — type and `one_of` checks, naming the
   offending triple

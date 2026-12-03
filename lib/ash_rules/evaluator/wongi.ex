@@ -26,6 +26,12 @@ if Code.ensure_loaded?(Wongi.Engine) do
     — retract a premise and the finding goes with it (asserted by the truth
     maintenance test).
 
+    Wongi names its variables with atoms, and the IR's variable names are
+    strings. Each rule's variables are numbered in order of first appearance and
+    take their atom from a fixed pool made when this module compiles, so a rule
+    makes no atoms; bindings are translated back to the IR's names. A rule with
+    more than 256 distinct variables is refused.
+
     This module is only compiled when the optional `wongi_engine` dependency
     is loadable; otherwise a stub returns `{:error, :wongi_not_available}`.
     """
@@ -45,6 +51,10 @@ if Code.ensure_loaded?(Wongi.Engine) do
 
     @finding_predicate :finding
     @applicable_predicate :applicable
+
+    # Wongi variable names, by position. Atoms made once, at compile time.
+    @var_pool_size 256
+    @var_pool List.to_tuple(for i <- 0..(@var_pool_size - 1), do: :"ash_rules_var_#{i}")
 
     @impl AshRules.Evaluator
     def evaluate(%Bundle{} = bundle, facts, opts) do
@@ -87,7 +97,8 @@ if Code.ensure_loaded?(Wongi.Engine) do
              }}
             | {:error, term()}
     def engine(%Bundle{} = bundle, facts) do
-      with {:ok, memory} <- Facts.prepare(bundle.fact_schema, facts) do
+      with :ok <- check_variable_counts(bundle),
+           {:ok, memory} <- Facts.prepare(bundle.fact_schema, facts) do
         {unknown, compiled} =
           bundle.rules
           |> Enum.split_with(&(!is_nil(Direct.reachable_unknown_probe(&1, memory))))
@@ -114,9 +125,39 @@ if Code.ensure_loaded?(Wongi.Engine) do
 
     # --- compilation ----------------------------------------------------------
 
+    defp check_variable_counts(bundle) do
+      case Enum.find(bundle.rules, &(map_size(var_atoms(&1)) > @var_pool_size)) do
+        nil ->
+          :ok
+
+        rule ->
+          {:error,
+           "rule #{inspect(rule.id)} uses #{map_size(var_atoms(rule))} distinct variables; " <>
+             "the Wongi adapter supports at most #{@var_pool_size} per rule"}
+      end
+    end
+
+    # The rule's variable names, numbered in order of first appearance, to their
+    # pool atoms.
+    defp var_atoms(rule) do
+      rule
+      |> Rule.predicates()
+      |> Enum.flat_map(fn %Predicate{subject: s, value: v} -> [s, v] end)
+      |> Enum.flat_map(fn
+        %Var{name: name} -> [name]
+        _term -> []
+      end)
+      |> Enum.uniq()
+      |> Enum.with_index()
+      |> Map.new(fn {name, index} ->
+        {name, if(index < @var_pool_size, do: elem(@var_pool, index))}
+      end)
+    end
+
     defp compile_rule(rule, memory) do
-      applicable_matchers = matchers(rule.applicability)
-      failure_matchers = matchers(rule.applicability ++ rule.failure_conditions)
+      vars = var_atoms(rule)
+      applicable_matchers = matchers(rule.applicability, vars)
+      failure_matchers = matchers(rule.applicability ++ rule.failure_conditions, vars)
 
       applicable_rule =
         Wongi.Engine.DSL.rule(rule.id,
@@ -133,18 +174,18 @@ if Code.ensure_loaded?(Wongi.Engine) do
       {rule.id, applicable_rule, failure_rule, synthesized(rule, memory)}
     end
 
-    defp matchers(predicates) do
+    defp matchers(predicates, vars) do
       Enum.map(predicates, fn
         %Predicate{op: :has, subject: s, name: name, value: v} ->
-          Wongi.Engine.DSL.has(term(s), name, term(v))
+          Wongi.Engine.DSL.has(term(s, vars), name, term(v, vars))
 
         %Predicate{op: :neg, subject: s, name: name, value: v} ->
-          Wongi.Engine.DSL.neg(term(s), name, term(v))
+          Wongi.Engine.DSL.neg(term(s, vars), name, term(v, vars))
       end)
     end
 
-    defp term(%Var{name: name}), do: Wongi.Engine.DSL.var(name)
-    defp term(value), do: value
+    defp term(%Var{name: name}, vars), do: Wongi.Engine.DSL.var(Map.fetch!(vars, name))
+    defp term(value, _vars), do: value
 
     # Absent `:false`/`:no_fact` ground probes with value `false` are
     # asserted so the network sees the synthesized triple.
@@ -214,11 +255,21 @@ if Code.ensure_loaded?(Wongi.Engine) do
           end
 
         tokens ->
-          bindings = Ordering.sort_bindings(Enum.map(tokens, &Wongi.Engine.Token.assignments/1))
+          names = Map.new(var_atoms(rule), fn {name, atom} -> {atom, name} end)
+
+          bindings =
+            tokens
+            |> Enum.map(&ir_bindings(Wongi.Engine.Token.assignments(&1), names))
+            |> Ordering.sort_bindings()
+
           consumed = Enum.flat_map(tokens, &consumed_facts/1) |> Enum.uniq() |> Enum.sort()
           requirement = requirement(rule, rule.outcome.outcome, bindings, consumed)
           %{requirement | message: render_message(rule, bindings)}
       end
+    end
+
+    defp ir_bindings(assignments, names) do
+      Map.new(assignments, fn {atom, value} -> {Map.fetch!(names, atom), value} end)
     end
 
     defp tokens(engine, ref) do
@@ -298,26 +349,18 @@ if Code.ensure_loaded?(Wongi.Engine) do
     defp render_placeholder([], key), do: "%{#{key}}"
 
     defp render_placeholder(bindings, key) do
-      case String.to_existing_atom(key) do
-        atom when is_atom(atom) and atom != nil ->
-          if Enum.any?(bindings, &Map.has_key?(&1, atom)) do
-            bindings
-            |> Enum.map(&Map.fetch!(&1, atom))
-            |> Enum.uniq()
-            |> Enum.map_join(", ", &render_value/1)
-          else
-            "%{#{key}}"
-          end
-
-        _other ->
-          "%{#{key}}"
+      # Binding keys are the rules' variable names, which are strings.
+      if Enum.any?(bindings, &Map.has_key?(&1, key)) do
+        bindings
+        |> Enum.map(&Map.fetch!(&1, key))
+        |> Enum.uniq()
+        |> Enum.map_join(", ", &render_value/1)
+      else
+        "%{#{key}}"
       end
-    rescue
-      ArgumentError -> "%{#{key}}"
     end
 
     defp render_value(value) when is_binary(value), do: value
-    defp render_value(%AshRules.Ir.UnseenAtom{name: name}), do: name
 
     defp render_value(value) when is_atom(value) and not is_boolean(value),
       do: Atom.to_string(value)

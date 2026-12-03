@@ -47,15 +47,15 @@ defmodule AshRules.IrTest do
       assert rule.revision == "2"
       assert rule.severity == :high
 
-      assert [%Predicate{op: :has, subject: "customer", name: :status, value: :active}] =
+      assert [%Predicate{op: :has, subject: "customer", name: "status", value: "active"}] =
                rule.applicability
 
-      assert [%Predicate{op: :neg, subject: "customer", name: :has_kyc, value: true}] =
+      assert [%Predicate{op: :neg, subject: "customer", name: "has_kyc", value: true}] =
                rule.failure_conditions
 
       assert %OutcomeDeclaration{outcome: :noncompliant, gap: "kyc.required"} = rule.outcome
       assert bundle.combining == :deny_overrides
-      assert bundle.fact_schema.facts |> Enum.map(& &1.name) == [:has_kyc, :status]
+      assert bundle.fact_schema.facts |> Enum.map(& &1.name) == ["has_kyc", "status"]
       assert bundle.content_hash != nil
     end
 
@@ -70,9 +70,9 @@ defmodule AshRules.IrTest do
           }
         ])
 
-      # :kyc_value is never bound -> refused (unbound variable)
+      # "kyc_value" is never bound -> refused (unbound variable)
       assert {:error, errors} = Ir.decode(%{@valid_bundle_json | "rules" => [rule_json]})
-      assert errors |> Enum.join("\n") =~ "variable :kyc_value is used before it is bound"
+      assert errors |> Enum.join("\n") =~ ~s(variable "kyc_value" is used before it is bound)
 
       bound = [
         %{
@@ -89,7 +89,7 @@ defmodule AshRules.IrTest do
 
       assert {:ok, %Bundle{} = bundle} = Ir.decode(%{@valid_bundle_json | "rules" => [rule]})
 
-      assert [%Var{name: :account}, %Var{name: :account}] =
+      assert [%Var{name: "account"}, %Var{name: "account"}] =
                hd(bundle.rules).applicability |> Enum.map(& &1.subject)
     end
 
@@ -117,8 +117,8 @@ defmodule AshRules.IrTest do
       # Refused while decoding, before the name could become an atom.
       assert {:error, error} = Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
       assert error =~ ~s(in rule "kyc.required")
-      assert error =~ ~r/predicate :nonsense is not in the fact schema/
-      assert error =~ ~r/Declare it in fact_schema with `fact :nonsense, :type`/
+      assert error =~ ~s(predicate "nonsense" is not in the fact schema)
+      assert error =~ ~s(Declare it in fact_schema with `fact "nonsense", :type`)
     end
 
     test "refuses value type mismatches" do
@@ -140,7 +140,7 @@ defmodule AshRules.IrTest do
       # note: the JSON value is a string; it is looked up in one_of while decoding,
       # and refused there rather than turned into an atom
       assert {:error, error} = Ir.decode(%{@valid_bundle_json | "rules" => [bad_rule]})
-      assert error =~ ~r/value "bogus" is outside one_of \[:active\]/
+      assert error =~ ~s(value "bogus" is outside one_of ["active"])
     end
 
     test "refuses missing severity, outcome and gap" do
@@ -253,10 +253,14 @@ defmodule AshRules.IrTest do
     test "valid_value? type-checks runtime values" do
       fact = Fact.new(:status, :atom, one_of: [:active])
 
-      assert Fact.valid_value?(fact, :active)
-      refute Fact.valid_value?(fact, :bogus)
-      refute Fact.valid_value?(fact, "active")
+      assert Fact.valid_value?(fact, "active")
+      refute Fact.valid_value?(fact, "bogus")
+      # An `:atom` fact's values are strings; an atom is converted at the input
+      # edges (`Fact.cast_value/2`), not accepted here.
+      refute Fact.valid_value?(fact, :active)
       refute Fact.valid_value?(fact, true)
+      assert Fact.cast_value(fact, :active) == "active"
+      assert Fact.cast_value(fact, true) == true
 
       assert Fact.valid_value?(Fact.new(:n, :integer), 3)
       refute Fact.valid_value?(Fact.new(:n, :integer), 3.5)
@@ -277,8 +281,9 @@ defmodule AshRules.IrTest do
       schema =
         FactSchema.new([Fact.new(:zzz, :boolean), Fact.new(:aaa, :boolean)])
 
-      assert schema.facts |> Enum.map(& &1.name) == [:aaa, :zzz]
-      assert {:ok, %Fact{name: :zzz}} = FactSchema.fetch(schema, :zzz)
+      assert schema.facts |> Enum.map(& &1.name) == ["aaa", "zzz"]
+      assert {:ok, %Fact{name: "zzz"}} = FactSchema.fetch(schema, "zzz")
+      assert {:ok, %Fact{name: "zzz"}} = FactSchema.fetch(schema, :zzz)
       assert :error = FactSchema.fetch(schema, :nope)
       assert FactSchema.declares?(schema, :aaa)
       refute FactSchema.declares?(schema, :nope)

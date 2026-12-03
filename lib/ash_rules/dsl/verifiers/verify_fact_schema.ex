@@ -4,8 +4,8 @@
 defmodule AshRules.Dsl.Verifiers.VerifyFactSchema do
   @moduledoc false
 
-  # Schema-level refusals: duplicate fact names, `one_of` on non-atom facts,
-  # and empty `one_of` lists. Value typing against rules is handled by
+  # Schema-level refusals: duplicate fact names, `one_of` on facts that are
+  # neither `:atom` nor `:string`, and empty `one_of` lists. Value typing against rules is handled by
   # `AshRules.Verifier` in `VerifyRules`.
 
   use Spark.Dsl.Verifier
@@ -42,10 +42,11 @@ defmodule AshRules.Dsl.Verifiers.VerifyFactSchema do
   end
 
   defp one_of_type_error(%Fact{type: type, one_of: one_of}) do
-    if one_of != nil and type != :atom do
+    if one_of != nil and type not in [:atom, :string] do
       [
         "fact with type #{inspect(type)} declares one_of #{inspect(one_of)}. " <>
-          "one_of constrains `:atom` facts — declare the fact as `:atom` or drop the one_of"
+          "one_of constrains `:atom` and `:string` facts — declare the fact as one of " <>
+          "those or drop the one_of"
       ]
     else
       []
