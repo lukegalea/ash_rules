@@ -16,8 +16,8 @@ defmodule AshRules.TestSupport.FactRecords do
   queries on the resource path.
 
   This is the host contract, made concrete for tests: a fact table exposes
-  the attributes `subject`, `predicate` (the string spelling of the IR
-  predicate name) and `value`. A host's production table (S1-24 §7.4:
+  the attributes `subject`, `predicate` (the IR predicate name, a string) and
+  `value`. A host's production table (S1-24 §7.4:
   `subject_type`, `subject_id`, `predicate`, `value`, admission metadata)
   maps onto the same three columns; its Postgres data layer pushes the
   compiled filters down to SQL the same way this resource's ETS layer does.
@@ -47,19 +47,28 @@ defmodule AshRules.TestSupport.FactRecords do
     defaults([:read, :destroy, create: :*])
   end
 
-  @doc "Materializes `{subject, predicate, value}` triples as fact records."
-  @spec seed!([AshRules.Facts.triple()]) :: [struct()]
+  @doc """
+  Materializes `{subject, predicate, value}` triples as fact records, holding
+  them as a host's table holds the IR's representation: the predicate name as a
+  string, and an atom value (an `:atom` fact's) as its string.
+  """
+  @spec seed!([{term(), atom() | String.t(), term()}]) :: [struct()]
   def seed!(triples) do
     Enum.map(triples, fn {subject, name, value} ->
       Ash.create!(
         Ash.Changeset.for_create(__MODULE__, :create, %{
           subject: subject,
-          predicate: Atom.to_string(name),
-          value: value
+          predicate: AshRules.Ir.name(name),
+          value: string_if_atom(value)
         })
       )
     end)
   end
+
+  defp string_if_atom(value) when is_atom(value) and value not in [nil, true, false],
+    do: Atom.to_string(value)
+
+  defp string_if_atom(value), do: value
 
   @doc "Removes every record from this process's table."
   @spec wipe!() :: :ok

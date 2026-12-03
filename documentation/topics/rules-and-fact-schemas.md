@@ -40,7 +40,7 @@ per-rule outcomes become one overall outcome).
 ## Fact schemas
 
 A `fact` entry declares a predicate's value type, its closed vocabulary (for
-`:atom` facts), and — most importantly — what **absence means**:
+`:atom` and `:string` facts), and — most importantly — what **absence means**:
 
 | `missing:`   | absence is …                                                              | reported in `missing_facts`? |
 |--------------|---------------------------------------------------------------------------|------------------------------|
@@ -52,6 +52,34 @@ Types: `:atom`, `:boolean`, `:string`, `:integer`, `:float`, `:number`,
 `:date`, `:utc_datetime`, `:any`. Rule predicates are type-checked against the
 schema at compile time; working-memory facts are checked at evaluation time —
 both refuse with a message naming the fact and the fix.
+
+## Names are strings
+
+Fact names, `one_of` values, dependencies, variable names and the values of
+`:atom` facts are *open names*, and the IR holds every one of them as a string —
+compiled from the DSL or decoded from JSON alike — so no rule text, editor input
+or fact value ever makes an atom. `:atom` keeps its name as a type, but it means
+"a symbolic name, held as a string".
+
+The DSL, `AshRules.Ir.Fact.new/3`, `AshRules.Ir.Var.new/1`,
+`AshRules.Ir.Predicate.new/4` and `AshRules.Facts.prepare/2` accept atoms in
+those places and convert them, so the rule set above and facts such as
+`{:customer, :status, :active}` work as written. What comes back is strings:
+
+```elixir
+bundle.fact_schema.facts |> Enum.map(& &1.name)
+#=> ["has_valid_kyc", "jurisdiction", "status"]
+
+finding.bindings
+#=> [%{"account" => :checking}]
+
+finding.consumed_facts
+#=> [{:checking, "owner", "customer"}, {:customer, "status", "suspended"}]
+```
+
+Subjects are opaque and never converted. A variable that joins an `:atom`
+fact's value (a string) to a subject position therefore matches only string
+subjects.
 
 ## Rule bodies
 
@@ -84,7 +112,8 @@ end
 
 `neg` clauses never bind — every variable in one must already be bound by an
 earlier `has`, or the verifiers refuse the rule. `%{placeholders}` in the
-message render from the match bindings.
+message render from the match bindings, which are keyed by the variable's
+name as a string (`%{"account" => ...}`).
 
 ## Rule metadata
 

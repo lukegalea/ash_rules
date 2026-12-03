@@ -7,10 +7,11 @@ defmodule AshRules.RuntimeValuesAtomsTest do
   use ExUnit.Case, async: false
 
   alias AshRules.Ir
-  alias AshRules.Ir.{Fact, UnseenAtom}
+  alias AshRules.Ir.Fact
 
   # `tier` and `team` are `:atom` facts with no `one_of`, and `tier`'s absence is
-  # unknown, so a present value that turned into a missing one would show.
+  # unknown, so a present value that turned into a missing one would show. Their
+  # values are strings, at runtime as in the bundle.
   @bundle_json %{
     "revision" => "1",
     "fact_schema_revision" => "1",
@@ -85,55 +86,34 @@ defmodule AshRules.RuntimeValuesAtomsTest do
   defp outcomes(result),
     do: Map.new(result.requirements, &{&1.rule_id, {&1.outcome, &1.message}})
 
-  # What decoding made of these values before runtime decoding stopped making
-  # atoms: the atom of every unseen name, made here through the admission path.
-  defp as_atoms(%UnseenAtom{name: name}) do
-    {:ok, atom} = Fact.decode_literal(:atom, name)
-    atom
-  end
-
-  defp as_atoms(%module{} = struct), do: struct(module, as_atoms(Map.from_struct(struct)))
-
-  defp as_atoms(tuple) when is_tuple(tuple),
-    do: tuple |> Tuple.to_list() |> as_atoms() |> List.to_tuple()
-
-  defp as_atoms(list) when is_list(list), do: Enum.map(list, &as_atoms/1)
-  defp as_atoms(map) when is_map(map), do: Map.new(map, fn {k, v} -> {k, as_atoms(v)} end)
-  defp as_atoms(other), do: other
-
   describe "decode_value/2" do
-    test "resolves one_of values and refuses anything else", %{schema: schema} do
-      assert {:ok, :active} = Fact.decode_value(schema.status, "active")
-      assert {:error, message} = Fact.decode_value(schema.status, "suspended_" <> fresh())
-      assert message =~ "is outside one_of [:active, :closed]"
+    test "checks one_of values and refuses anything else", %{schema: schema} do
+      assert {:ok, "active"} = Fact.decode_value(schema["status"], "active")
+      assert {:error, message} = Fact.decode_value(schema["status"], "suspended_" <> fresh())
+      assert message =~ ~s(is outside one_of ["active", "closed"])
     end
 
-    test "decodes an existing name to its atom, and any other to an unseen value",
-         %{schema: schema} do
+    test "keeps the value of an :atom fact a string", %{schema: schema} do
       name = fresh()
 
-      for fact <- [schema.tier, :atom] do
-        assert {:ok, :gold} = Fact.decode_value(fact, "gold")
-        assert {:ok, %UnseenAtom{name: ^name}} = Fact.decode_value(fact, name)
+      for fact <- [schema["tier"], :atom] do
+        assert {:ok, "gold"} = Fact.decode_value(fact, "gold")
+        assert {:ok, ^name} = Fact.decode_value(fact, name)
       end
-
-      assert to_string(%UnseenAtom{name: name}) == name
-      assert Jason.encode!(%UnseenAtom{name: name}) == Jason.encode!(name)
     end
 
-    test "decode_literal/2 still makes an atom for a bundle literal" do
-      name = fresh()
-      assert {:ok, atom} = Fact.decode_literal(Fact.new(:tier, :atom), name)
-      assert Atom.to_string(atom) == name
+    test "converts an atom given for an :atom fact to its string", %{schema: schema} do
+      assert {:ok, "gold"} = Fact.decode_value(schema["tier"], :gold)
+      assert {:ok, "active"} = Fact.decode_value(schema["status"], :active)
+      assert {:ok, true} = Fact.decode_value(schema["tier"], true)
     end
   end
 
-  describe "evaluation over unseen values" do
-    test "has and neg on an unseen value: present with another value, never missing",
+  describe "evaluation over fresh values" do
+    test "has and neg on a fresh value: present with another value, never missing",
          %{bundle: bundle, schema: schema} do
-      raw = [{"customer", :status, "active"}, {"customer", :tier, fresh()}]
+      raw = [{"customer", "status", "active"}, {"customer", "tier", fresh()}]
       facts = Enum.map(raw, &decode!(schema, &1))
-      assert {_, :tier, %UnseenAtom{}} = List.last(facts)
 
       for evaluator <- evaluators() do
         {:ok, result} = AshRules.evaluate(bundle, facts, evaluator: evaluator)
@@ -142,60 +122,40 @@ defmodule AshRules.RuntimeValuesAtomsTest do
         assert {:compliant, _} = outcomes["tier.has"]
         assert {:noncompliant, _} = outcomes["tier.neg"]
         assert result.missing_facts == []
-
-        assert as_atoms(result) ==
-                 elem(AshRules.evaluate(bundle, as_atoms(facts), evaluator: evaluator), 1)
       end
 
-      # The same rules with the fact absent are unknown: the unseen value did not
-      # turn into a missing one.
+      # The same rules with the fact absent are unknown.
       {:ok, absent} = AshRules.evaluate(bundle, Enum.take(facts, 1))
       assert {:unknown, _} = outcomes(absent)["tier.has"]
     end
 
-    test "a join on an unseen value across two facts", %{bundle: bundle, schema: schema} do
+    test "a join on a fresh value across two facts", %{bundle: bundle, schema: schema} do
       [shared, other] = [fresh(), fresh()]
 
-      same = Enum.map([{"x", :team, shared}, {"y", :team, shared}], &decode!(schema, &1))
-      differ = Enum.map([{"x", :team, shared}, {"y", :team, other}], &decode!(schema, &1))
+      same = Enum.map([{"x", "team", shared}, {"y", "team", shared}], &decode!(schema, &1))
+      differ = Enum.map([{"x", "team", shared}, {"y", "team", other}], &decode!(schema, &1))
 
       for evaluator <- evaluators() do
         {:ok, joined} = AshRules.evaluate(bundle, same, evaluator: evaluator)
         assert outcomes(joined)["team.join"] == {:noncompliant, "x and y share team #{shared}"}
+        assert [%{bindings: [%{"team" => ^shared}]}] = AshRules.Result.findings(joined)
 
         {:ok, apart} = AshRules.evaluate(bundle, differ, evaluator: evaluator)
         assert {:compliant, _} = outcomes(apart)["team.join"]
-
-        for {facts, result} <- [{same, joined}, {differ, apart}] do
-          assert as_atoms(result) ==
-                   elem(AshRules.evaluate(bundle, as_atoms(facts), evaluator: evaluator), 1)
-        end
       end
     end
 
-    test "an unseen value whose atom exists by evaluation time matches it",
-         %{schema: schema} do
-      name = fresh()
+    test "atom predicate names and atom values given as facts are held as strings",
+         %{bundle: bundle} do
+      as_atoms = [{"customer", :status, :active}, {"customer", :tier, :gold}]
+      as_strings = [{"customer", "status", "active"}, {"customer", "tier", "gold"}]
 
-      facts =
-        Enum.map(
-          [{"customer", :status, "active"}, {"customer", :tier, name}],
-          &decode!(schema, &1)
-        )
-
-      # A bundle that says this name, decoded after the facts were.
-      later =
-        put_in(@bundle_json, ["rules"], [
-          put_in(hd(@bundle_json["rules"]), ["failure_conditions"], [
-            %{"op" => "has", "subject" => "customer", "name" => "tier", "value" => name}
-          ])
-        ])
-
-      {:ok, later} = Ir.decode(later)
+      assert {:ok, memory} = AshRules.Facts.prepare(bundle, as_atoms)
+      assert MapSet.to_list(memory.triples) == Enum.sort(as_strings)
 
       for evaluator <- evaluators() do
-        {:ok, result} = AshRules.evaluate(later, facts, evaluator: evaluator)
-        assert {:noncompliant, _} = outcomes(result)["tier.has"]
+        assert AshRules.evaluate(bundle, as_atoms, evaluator: evaluator) ==
+                 AshRules.evaluate(bundle, as_strings, evaluator: evaluator)
       end
     end
   end
@@ -204,14 +164,14 @@ defmodule AshRules.RuntimeValuesAtomsTest do
     test "creates no atoms", %{bundle: bundle, schema: schema} do
       run = fn names ->
         for name <- names do
-          assert {:ok, %UnseenAtom{}} = Fact.decode_value(schema.tier, name)
-          assert {:ok, %UnseenAtom{}} = Fact.decode_value(:atom, name)
-          assert {:error, _} = Fact.decode_value(schema.status, name)
+          assert {:ok, ^name} = Fact.decode_value(schema["tier"], name)
+          assert {:ok, ^name} = Fact.decode_value(:atom, name)
+          assert {:error, _} = Fact.decode_value(schema["status"], name)
         end
 
         facts =
           Enum.flat_map(names, fn name ->
-            [{"customer", :status, "active"}, {"customer", :tier, name}, {"x", :team, name}]
+            [{"customer", "status", "active"}, {"customer", "tier", name}, {"x", "team", name}]
           end)
           |> Enum.map(&decode!(schema, &1))
 

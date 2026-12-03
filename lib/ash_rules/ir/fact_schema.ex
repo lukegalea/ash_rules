@@ -18,24 +18,28 @@ defmodule AshRules.Ir.FactSchema do
 
   @type t() :: %__MODULE__{facts: [Fact.t()]}
 
-  @doc "Builds a schema from fact entries; order is normalized to name order."
+  @doc """
+  Builds a schema from fact entries; order is normalized to name order, and open
+  names given as atoms are converted to strings (`AshRules.Ir.Fact.normalize/1`).
+  """
   @spec new([Fact.t()]) :: t()
-  def new(facts), do: %__MODULE__{facts: Enum.sort_by(facts, & &1.name)}
+  def new(facts),
+    do: %__MODULE__{facts: facts |> Enum.map(&Fact.normalize/1) |> Enum.sort_by(& &1.name)}
 
-  @doc "The entry for a predicate name, if the schema declares one."
-  @spec fetch(t(), atom()) :: {:ok, Fact.t()} | :error
+  @doc "The entry for a predicate name (a string, or an atom), if the schema declares one."
+  @spec fetch(t(), String.t() | atom()) :: {:ok, Fact.t()} | :error
   def fetch(%__MODULE__{facts: facts}, name) do
+    name = AshRules.Ir.maybe_name(name)
+
     Enum.find_value(facts, :error, fn
       %Fact{name: ^name} = fact -> {:ok, fact}
       _ -> nil
     end)
   end
 
-  @doc "True if the schema declares the predicate."
-  @spec declares?(t(), atom()) :: boolean()
-  def declares?(%__MODULE__{facts: facts}, name) do
-    Enum.any?(facts, &match?(%Fact{name: ^name}, &1))
-  end
+  @doc "True if the schema declares the predicate (a string, or an atom)."
+  @spec declares?(t(), String.t() | atom()) :: boolean()
+  def declares?(%__MODULE__{} = schema, name), do: fetch(schema, name) != :error
 
   @doc "The JSON list form, for the codec and canonical hashing."
   @spec to_json(t()) :: [map()]

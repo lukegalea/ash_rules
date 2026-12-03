@@ -50,8 +50,8 @@ should have supplied the fact.
    `only_one_applicable`, two applicable rules are `:error` by design: two
    rules claiming sole jurisdiction is a misconfiguration, not a tie to break.
 4. **Type every fact, and declare absence on purpose.** `fact_schema` entries
-   are `fact :name, :type` with `one_of:` closing an `:atom` fact's
-   vocabulary. The `missing:` option is the integrator's trap — three
+   are `fact :name, :type` with `one_of:` closing an `:atom` or `:string`
+   fact's vocabulary. The `missing:` option is the integrator's trap — three
    semantics, one default:
    * `false` (the default) — absence counts as the value `false`, *and the
      absence is reported* in the result's missing facts;
@@ -74,10 +74,20 @@ should have supplied the fact.
 6. **Equality is strict, with no numeric coercion.** `AshRules.Ir.values_equal?/2`
    is `===`: a rule that says `80` does not match a fact that says `80.0`.
    Declare the fact type the producer actually writes.
-7. **Facts are `{subject, predicate, value}` triples, and the subject is
-   opaque.** The predicate must be an atom declared in the bundle's fact
-   schema and the value must type-check — both refusals name the fact and the
-   fix. But the *subject* travels through the wire untouched: encode a bundle
+7. **Open names are strings; the IR never makes an atom.** Fact names,
+   `one_of` values, dependencies, variable names and the values of `:atom`
+   facts are strings in the compiled IR, the decoded IR and every result
+   (bindings are `%{"account" => ...}`, triples are `{subject, "status",
+   "active"}`). The DSL, `Fact.new/3`, `Var.new/1`, `Predicate.new/4` and
+   `AshRules.Facts.prepare/2` still accept atoms there and convert them, so
+   `{:customer, :status, :active}` is a valid fact. `:atom` is still the type
+   name: it means "a symbolic name, held as a string". Never turn a name back
+   into an atom yourself.
+8. **Facts are `{subject, predicate, value}` triples, and the subject is
+   opaque.** The predicate must be declared in the bundle's fact schema and
+   the value must type-check — both refusals name the fact and the fix.
+   Subjects are never converted: a variable that joins an `:atom` fact's
+   value (a string) to a subject position only matches string subjects. But the *subject* travels through the wire untouched: encode a bundle
    whose DSL says `has(:customer, ...)` and the JSON carries `"customer"`;
    decode it and the probe's subject is the *string*. Strict equality means a
    fact emitted as `{:customer, :status, :active}` never matches a decoded
@@ -85,7 +95,7 @@ should have supplied the fact.
    — any bundle that went through a control plane did — emit facts in the
    post-compile spelling (string subjects). This exact mismatch is the trap
    the clinic-demo guard's `@subject "appointment"` comment documents.
-8. **Read `overall` first.** `AshRules.evaluate/3` (module or bundle, facts,
+9. **Read `overall` first.** `AshRules.evaluate/3` (module or bundle, facts,
    opts `:evaluator`/`:seed`) returns `{:ok, %AshRules.Result{}}` whose fields
    are the audit report: `overall`, per-rule `requirements` (outcome, gap,
    message, bindings, consumed/probed/missing facts), `derived_facts`,
@@ -93,27 +103,28 @@ should have supplied the fact.
    the seed. `AshRules.Result.findings/1` lists the fired requirements.
    `:unknown` and `:error` never collapse to `:compliant` — the property
    suite asserts it (`AshRules.Outcome.blocking?/1` names the two).
-9. **Hosts block on the three bad outcomes.** A caller gating an action on a
+10. **Hosts block on the three bad outcomes.** A caller gating an action on a
    verdict refuses when `overall in [:noncompliant, :unknown, :error]` and
    proceeds only otherwise. Treat that triple as one unit everywhere; a guard
    that blocks `:noncompliant` but passes `:unknown` has reinvented the bug
    the lattice exists to prevent.
-10. **Findings must be filed, parity is a contract, determinism is
+11. **Findings must be filed, parity is a contract, determinism is
     structural.** A `:noncompliant` outcome without a gap reference is
     refused (rule 5). Direct and Wongi must decide identically — extend the
     parity corpus in the same change that adds IR features. Never introduce
     iteration over maps, random ordering or time into evaluation; sort, then
     emit. Evaluation reads, it never writes.
-11. **The IR round trip is lossless, and the hash is the identity.**
+12. **The IR round trip is lossless, and the hash is the identity.**
     `AshRules.Ir.encode!/1` → `decode/1` reproduces the bundle byte-for-byte:
     the content hash survives the trip, and `decode ∘ encode` is idempotent
-    from the first decode on (proved by `test/ir_test.exs` "a compiled bundle
+    from the first decode on, and the decoded bundle equals the compiled one
+    term for term, apart from subjects, which travel as JSON (proved by `test/ir_test.exs` "a compiled bundle
     survives a JSON round trip", over a rule set exercising variables, `neg`
     clauses, gaps, absence semantics and `combining`). The hash is stable
     across declaration order and changes whenever a rule or a schema entry
     changes. Rules are stored sorted by id; Spark metadata is stripped before
     hashing. Never "fix" a hash mismatch by re-hashing — the content changed.
-12. **Three evaluators: one behaviour with two engines, and the set
+13. **Three evaluators: one behaviour with two engines, and the set
     evaluator beside it.** The `AshRules.Evaluator` behaviour has two
     per-subject engines. `AshRules.Evaluator.Direct` is the default and has
     zero runtime dependencies; `AshRules.Evaluator.Wongi` exists only when the
@@ -121,8 +132,8 @@ should have supplied the fact.
     `{:error, :wongi_not_available}` otherwise. Never call a per-subject
     engine module directly; go through `AshRules.evaluate/3`'s `:evaluator`
     option. `AshRules.Evaluator.Set` does not implement the behaviour — it
-    answers set membership, not a per-subject result (rule 13).
-13. **Sets read the same vocabulary, three-valued.** `AshRules.membership/4`
+    answers set membership, not a per-subject result (rule 14).
+14. **Sets read the same vocabulary, three-valued.** `AshRules.membership/4`
     (or `AshRules.Evaluator.Set`) compiles IR predicates into Ash queries over
     facts and partitions subjects `in` / `out` / `unknown` — ADR 0048. It
     reads admitted facts only, never observations: scores order, facts decide.
@@ -130,7 +141,7 @@ should have supplied the fact.
     `out`. Set equivalence with the per-subject evaluator is a property of the
     suite — if you change matching semantics, both change together and the
     property (`AshRules.SetMembershipPropertyTest`) is the arbiter.
-14. **Standing-query events are partition diffs, never verdicts.**
+15. **Standing-query events are partition diffs, never verdicts.**
     `AshRules.Standings.diff/2` yields one event per subject whose
     three-valued verdict changed, and the transition table is the contract:
     `:left` is `in → out` only (`in → unknown` is `:became_unknown`),
@@ -158,12 +169,12 @@ host-agnostic here:
 
 1. **Build facts** as plain triples about the transition being attempted, in
    a vocabulary about policy (e.g. `{subject, :patient_weight_recorded,
-   true}`), not about storage. Post-compile spelling for subjects (rule 7).
+   true}`), not about storage. Post-compile spelling for subjects (rule 8).
 2. **Decode the *activated* bundle** — `AshRules.Ir.decode(bundle.rules_json)`
    — never evaluate a rule module directly; what is in force is a row, not
    code.
 3. **Evaluate and block on the triple** `[:noncompliant, :unknown, :error]`
-   (rule 9), with the fired rules' gap texts as the refusal message.
+   (rule 10), with the fired rules' gap texts as the refusal message.
 4. **Step aside when no bundle is active** (a fresh host is not noncompliant),
    **fail closed** when a bundle cannot be decoded or evaluated (the one
    state a compliance guard may never occupy is "the rules were unreadable,

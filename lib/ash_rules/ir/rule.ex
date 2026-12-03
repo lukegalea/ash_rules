@@ -108,7 +108,7 @@ defmodule AshRules.Ir.Rule do
   Decodes the JSON object form. `fact_types` maps predicate names to value types
   or to their `AshRules.Ir.Fact` entries (see `AshRules.Ir.Predicate.from_json/2`).
   """
-  @spec from_json(map(), %{optional(atom()) => atom() | AshRules.Ir.Fact.t()}) ::
+  @spec from_json(map(), %{optional(String.t()) => atom() | AshRules.Ir.Fact.t()}) ::
           {:ok, t()} | {:error, String.t()}
   def from_json(json, fact_types \\ %{})
 

@@ -101,7 +101,7 @@ defmodule AshRules.Evaluator.Set do
 
     @type t() :: %__MODULE__{
             op: :has | :neg,
-            name: atom(),
+            name: String.t(),
             value: term(),
             missing: false | :unknown | :no_fact,
             scope: :designated | {:context, term()}
@@ -110,7 +110,7 @@ defmodule AshRules.Evaluator.Set do
 
   defstruct [:schema, :subject, :probes]
 
-  @type subject_key() :: {:var, atom()} | {:ground, term()}
+  @type subject_key() :: {:var, String.t()} | {:ground, term()}
 
   @type t() :: %__MODULE__{
           schema: FactSchema.t(),
@@ -140,6 +140,7 @@ defmodule AshRules.Evaluator.Set do
 
   def compile(%FactSchema{} = schema, predicates) do
     with :ok <- validate_predicates(predicates),
+         predicates = Enum.map(predicates, &Predicate.normalize/1),
          {:ok, subject} <- designate_subject(predicates),
          {:ok, probes} <- compile_probes(schema, predicates) do
       {:ok, %__MODULE__{schema: schema, subject: subject, probes: probes}}
@@ -211,6 +212,7 @@ defmodule AshRules.Evaluator.Set do
   defp compile_probe(schema, %Predicate{op: op, subject: subject, name: name, value: value}) do
     with {:ok, fact} <- fetch_fact(schema, name),
          :ok <- reject_value_vars(value, name),
+         value = Fact.cast_value(fact, value),
          :ok <- validate_literal(fact, name, value) do
       scope =
         case subject do
@@ -486,7 +488,7 @@ defmodule AshRules.Evaluator.Set do
   defp probe_query(resource, probe, exact?: exact?) do
     query =
       resource
-      |> Ash.Query.filter(predicate == ^Atom.to_string(probe.name))
+      |> Ash.Query.filter(predicate == ^probe.name)
 
     query =
       if exact? do
@@ -522,7 +524,7 @@ defmodule AshRules.Evaluator.Set do
         {:error,
          "#{inspect(resource)} is not a fact table the set evaluator can query: missing " <>
            "attribute(s) #{inspect(missing(resource))} — a fact record exposes subject, " <>
-           "predicate (string spelling of the IR name) and value"}
+           "predicate (the IR name, a string) and value"}
     end
   end
 

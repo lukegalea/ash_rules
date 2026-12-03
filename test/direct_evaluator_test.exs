@@ -15,6 +15,12 @@ defmodule AshRules.Evaluator.DirectTest do
     Direct.evaluate(@bundle, facts, opts)
   end
 
+  defp evaluators do
+    if Code.ensure_loaded?(Wongi.Engine),
+      do: [Direct, AshRules.Evaluator.Wongi],
+      else: [Direct]
+  end
+
   defp requirement(result, rule_id) do
     Enum.find(result.requirements, &(&1.rule_id == rule_id))
   end
@@ -54,7 +60,7 @@ defmodule AshRules.Evaluator.DirectTest do
                    message: nil,
                    bindings: [],
                    consumed_facts: [],
-                   probed_facts: [{:customer, :status, :suspended}],
+                   probed_facts: [{:customer, "status", "suspended"}],
                    missing_facts: []
                  },
                  %Requirement{
@@ -65,8 +71,8 @@ defmodule AshRules.Evaluator.DirectTest do
                    outcome: :compliant,
                    message: nil,
                    bindings: [],
-                   consumed_facts: [{:customer, :status, :active}],
-                   probed_facts: [{:customer, :reviewed_at, true}],
+                   consumed_facts: [{:customer, "status", "active"}],
+                   probed_facts: [{:customer, "reviewed_at", true}],
                    missing_facts: []
                  },
                  %Requirement{
@@ -78,10 +84,10 @@ defmodule AshRules.Evaluator.DirectTest do
                    message: nil,
                    bindings: [],
                    consumed_facts: [
-                     {:customer, :jurisdiction, :regulated},
-                     {:customer, :status, :active}
+                     {:customer, "jurisdiction", "regulated"},
+                     {:customer, "status", "active"}
                    ],
-                   probed_facts: [{:customer, :has_valid_kyc, true}],
+                   probed_facts: [{:customer, "has_valid_kyc", true}],
                    missing_facts: []
                  }
                ]
@@ -105,15 +111,15 @@ defmodule AshRules.Evaluator.DirectTest do
 
       finding = requirement(result, "acct.balance_frozen")
       assert finding.outcome == :noncompliant
-      assert finding.bindings == [%{account: :checking}]
+      assert finding.bindings == [%{"account" => :checking}]
       assert finding.message == "account checking holds a non-zero balance while suspended"
 
       assert finding.consumed_facts == [
-               {:checking, :owner, :customer},
-               {:customer, :status, :suspended}
+               {:checking, "owner", "customer"},
+               {:customer, "status", "suspended"}
              ]
 
-      assert finding.probed_facts == [{:checking, :balance, 0}]
+      assert finding.probed_facts == [{:checking, "balance", 0}]
 
       # not applicable: the customer is not active
       assert requirement(result, "kyc.valid_required").outcome == :not_applicable
@@ -130,10 +136,10 @@ defmodule AshRules.Evaluator.DirectTest do
 
       kyc = requirement(result, "kyc.valid_required")
       assert kyc.outcome == :unknown
-      assert kyc.missing_facts == [{:customer, :has_valid_kyc, true}]
+      assert kyc.missing_facts == [{:customer, "has_valid_kyc", true}]
       assert kyc.consumed_facts == []
       assert kyc.bindings == []
-      assert result.missing_facts == [{:customer, :has_valid_kyc, true}]
+      assert result.missing_facts == [{:customer, "has_valid_kyc", true}]
 
       # no_fact semantics: absence is the expected state and the rule fires on it
       review = requirement(result, "kyc.review_required")
@@ -222,7 +228,7 @@ defmodule AshRules.Evaluator.DirectTest do
     test "refuses facts outside the schema, naming the fact and the fix" do
       assert {:error, message} = evaluate([{:customer, :nonsense, 1}])
 
-      assert message =~ "predicate :nonsense is not in the fact schema"
+      assert message =~ ~s(predicate "nonsense" is not in the fact schema)
       assert message =~ "or drop the fact"
     end
 
@@ -233,7 +239,9 @@ defmodule AshRules.Evaluator.DirectTest do
 
     test "refuses one_of violations" do
       assert {:error, message} = evaluate([{:customer, :status, :deleted}])
-      assert message =~ "does not type-check against :atom (one_of: [:active, :suspended])"
+
+      assert message =~
+               ~s{value "deleted" does not type-check against :atom (one_of: ["active", "suspended"])}
     end
 
     test "refuses non-triple facts" do
@@ -280,9 +288,9 @@ defmodule AshRules.Evaluator.DirectTest do
       # accounts bound in sorted order; a3 (balance 0) also binds — the rule
       # has no neg clause, so every owned account with a balance matches
       assert finding.bindings == [
-               %{account: :a1, b: 5},
-               %{account: :a2, b: 7},
-               %{account: :a3, b: 0}
+               %{"account" => :a1, "b" => 5},
+               %{"account" => :a2, "b" => 7},
+               %{"account" => :a3, "b" => 0}
              ]
 
       assert result.derived_facts == [
@@ -312,12 +320,24 @@ defmodule AshRules.Evaluator.DirectTest do
 
       bundle = Unify.__bundle__()
 
-      facts = [{:alpha, :mirror, :alpha}, {:alpha, :exists, true}, {:beta, :mirror, :beta}]
+      # The value of an `:atom` fact is a string, so a variable that joins it to a
+      # subject position needs string subjects: an atom subject never equals it.
+      facts = [{"alpha", :mirror, :alpha}, {"alpha", :exists, true}, {"beta", :mirror, :beta}]
       {:ok, result} = Direct.evaluate(bundle, facts, [])
 
       finding = hd(result.requirements)
       assert finding.outcome == :noncompliant
-      assert finding.bindings == [%{s: :beta}]
+      assert finding.bindings == [%{"s" => "beta"}]
+
+      atom_subjects = [{:alpha, :mirror, :alpha}, {:beta, :mirror, :beta}]
+
+      for evaluator <- evaluators() do
+        assert {:ok, %{requirements: [%{bindings: [%{"s" => "beta"}]}]}} =
+                 evaluator.evaluate(bundle, facts, [])
+
+        assert {:ok, %{requirements: [%{outcome: :not_applicable}]}} =
+                 evaluator.evaluate(bundle, atom_subjects, [])
+      end
     end
   end
 
