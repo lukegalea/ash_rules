@@ -161,6 +161,19 @@ should have supplied the fact.
     `{:ok, []}`. If you change the table, `AshRules.StandingsPropertyTest`
     and its deterministic table tests change in the same commit.
 
+16. **Replay before activating a changed bundle.** `AshRules.Replay.run/3`
+    takes the candidate bundle, recordings (`%{id, facts, outcome,
+    bundle_hash}`, as the host stored them) and `bundles:` (the bundles the
+    recordings were made under), and classifies each case `:now_fails`,
+    `:changed`, `:still_passes`, `:unchanged` or `:unreproducible`, with the
+    rules whose outcome changed. A case is compared only after its facts
+    reproduce the recorded outcome under the recorded bundle. A candidate rule
+    reading a predicate the recorded bundle did not declare makes the case
+    `:unreproducible`; so does anything missing from the recording. A release
+    gate treats `:unreproducible` as not replayed, never as a pass, and a pass
+    that becomes `:unknown` is `:now_fails`. Replay reads only its arguments:
+    load the facts and bundles before calling it.
+
 ## Guarding a host action (the reference pattern)
 
 The pattern for gating a state-machine action on a bundle — implemented by

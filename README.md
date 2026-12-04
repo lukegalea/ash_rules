@@ -222,6 +222,11 @@ without touching a rule; version a rule set without touching an evaluator.
   suite, not by optimism. `AshRules.Evaluator.Set` does not implement the
   behaviour: it answers set membership (in / out / unknown), and standing
   queries are built on it.
+* **Replay** (`AshRules.Replay`) — before a changed rule set is activated,
+  re-evaluate recorded evaluations under it and see which still pass, which
+  now fail, which changed and which cannot be reproduced, with the rules
+  whose outcome changed. Missing or never-recorded facts make a case
+  `unreproducible`, never a pass. Pure, so it runs offline in a release gate.
 
 ## What evaluation produces
 

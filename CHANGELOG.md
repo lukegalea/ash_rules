@@ -137,6 +137,15 @@ Nothing has been released yet. Everything below is the initial body of work.
 
 ### Features:
 
+- Replay (`AshRules.Replay`, #15): re-evaluates recorded evaluations (their
+  facts, overall outcome and bundle hash) under a candidate bundle and
+  classifies each as `:now_fails`, `:changed`, `:still_passes`, `:unchanged`
+  or `:unreproducible`, naming the rules whose outcome changed. A baseline
+  run under the recorded bundle must reproduce the recorded outcome before a
+  case is compared. A candidate rule that reads a predicate the recorded
+  bundle did not declare makes the case `:unreproducible`, never a pass; so
+  do missing facts, a missing outcome or bundle hash, and a recorded bundle
+  that is not supplied. Pure: it reads only its arguments.
 - Standing queries (`AshRules.Standings`, S1-55): membership-change events
   over a watched set expression — `diff/2` yields one event per subject
   whose three-valued verdict changed (`:entered`, `:left`,
