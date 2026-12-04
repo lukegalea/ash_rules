@@ -113,7 +113,8 @@ defmodule AshRules.MixProject do
           ~r/AshRules\.Result/,
           AshRules.Outcome,
           AshRules.Combining,
-          AshRules.Facts
+          AshRules.Facts,
+          AshRules.Replay
         ],
         Internals: ~r/.*/
       ]
