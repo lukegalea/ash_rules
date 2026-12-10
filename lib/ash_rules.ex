@@ -50,9 +50,8 @@ defmodule AshRules do
   into `in`, `out` and `unknown` (ADR 0048 — a judgment is a predicate over
   any set; the equivalence property test proves set membership equals the
   per-subject outcome). `AshRules.Standings` diffs those partitions into
-  membership-change events (`:entered` / `:left` / `:became_unknown`) and
-  hands them to a host dispatcher — the standing-query seam for BPMN starts,
-  signals and notifications.
+  membership-change events (`:entered` / `:left` / `:became_unknown`) for the
+  host to act on: BPMN starts, signals and notifications.
   """
 
   use Spark.Dsl, default_extensions: [extensions: [AshRules.Dsl]]

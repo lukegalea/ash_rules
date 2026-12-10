@@ -147,19 +147,16 @@ should have supplied the fact.
     `:left` is `in → out` only (`in → unknown` is `:became_unknown`),
     `:entered` is anything-to-`in`, and `unknown → out` is `:resolved_out` —
     never silence, never a `:left` (the subject was never in). Events derive
-    from admitted facts only; dispatch is the host's job through
-    `Standings.Dispatcher`, one stream per diff with the expression's hash.
-    A dispatcher implements the single callback
-    `handle_events(Standings.Query.t(), [Standings.Event.t()], keyword()) ::
-    :ok`; `Standings.dispatch/4` refuses a module that does not export
-    `handle_events/3` and forwards `opts` (tenant, actor hints) untouched.
-    Build the query with `Standings.query/3` (pass `hash:
-    bundle.content_hash` when the events should name an activated bundle
-    rather than the predicates' own hash), and use `Standings.run/5` for the
-    round trip — it re-derives both partitions through the set evaluator,
-    diffs, and dispatches; an empty diff calls no callback but still returns
-    `{:ok, []}`. If you change the table, `AshRules.StandingsPropertyTest`
-    and its deterministic table tests change in the same commit.
+    from admitted facts only. Build the query with `Standings.query/3` (pass
+    `hash: bundle.content_hash` when the events should name an activated
+    bundle rather than the predicates' own hash), and use `Standings.run/4`
+    for the round trip: it re-derives both partitions through the set
+    evaluator, diffs, and returns `{:ok, events}` (`{:ok, []}` for an empty
+    diff). To fan events out, emit from your own action (an Ash signal or a
+    notifier) in the host. The package does not deliver events: it has no
+    registry, no handler behaviour and no delivery state. If you change the
+    table, `AshRules.StandingsPropertyTest` and its deterministic table tests
+    change in the same commit.
 
 16. **Replay before activating a changed bundle.** `AshRules.Replay.run/3`
     takes the candidate bundle, recordings (`%{id, facts, outcome,

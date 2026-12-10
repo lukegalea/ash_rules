@@ -17,8 +17,8 @@ defmodule AshRules.StandingsPropertyTest do
     * events are sorted by subject, unique by subject;
     * applying the events to the before partition reconstructs the after
       partition exactly (diff ∘ apply is the identity on membership);
-    * `Standings.run/4` delivers exactly these events through the dispatch
-      behaviour, and an empty diff dispatches nothing.
+    * `Standings.run/4` returns exactly these events, and `{:ok, []}` for an
+      empty diff.
 
   Seeds: StreamData drives properties from the ExUnit seed, so a failure
   reproduces with `mix test --seed <n>`.
@@ -55,17 +55,6 @@ defmodule AshRules.StandingsPropertyTest do
                        Enum.map(values, &{subject, name, &1})
                      end)
                    end)
-
-  defmodule SelfSendingDispatcher do
-    @moduledoc "Delivers the stream to the test process — no shared state."
-    @behaviour Standings.Dispatcher
-
-    @impl true
-    def handle_events(query, events, opts) do
-      send(self(), {:standings_events, query, events, opts})
-      :ok
-    end
-  end
 
   property "the diff is exactly the per-subject partition change" do
     check all(
@@ -110,20 +99,8 @@ defmodule AshRules.StandingsPropertyTest do
       # diff applied to before reconstructs after, exactly
       assert before |> apply_events(events) |> verdicts() == after_verdicts
 
-      # the dispatch seam delivers exactly these events; empty dispatches nothing
-      case events do
-        [] ->
-          assert {:ok, []} =
-                   Standings.run(query, facts_before, facts_after, SelfSendingDispatcher)
-
-          refute_received {:standings_events, _, _, _}
-
-        changed ->
-          assert {:ok, ^changed} =
-                   Standings.run(query, facts_before, facts_after, SelfSendingDispatcher)
-
-          assert_received {:standings_events, ^query, ^changed, []}
-      end
+      # the round trip returns exactly these events; an empty diff is {:ok, []}
+      assert {:ok, ^events} = Standings.run(query, facts_before, facts_after)
     end
   end
 

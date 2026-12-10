@@ -112,6 +112,13 @@ Nothing has been released yet. Everything below is the initial body of work.
   literals through the new `AshRules.Ir.Fact.decode_literal/2`, the only path
   to `open_name/1`; pass the fact entry to `decode_value/2`, not its type, so
   `one_of` is checked.
+- Removed: the `Standings.Dispatcher` behaviour and `dispatch/4`.
+  `Standings.run` loses its dispatcher argument: `run(query, before,
+  after, Dispatcher, opts)` is now `run(query, before, after, opts)`, and a
+  call that passed only a dispatcher drops it. It returns the events only.
+  Nothing in the package called a dispatcher for you, and nothing downstream
+  implemented the behaviour. Migrate by handling the returned `{:ok, events}`
+  in your own action (emit an Ash signal or notify from there).
 
 ### Bug Fixes:
 
@@ -151,10 +158,9 @@ Nothing has been released yet. Everything below is the initial body of work.
   whose three-valued verdict changed (`:entered`, `:left`,
   `:became_unknown`, `:resolved_out`, each carrying its exact `from`/`to`),
   `unknown` never folded into `in` or `out`; `query/3` derives the
-  expression's content-hashed identity; `dispatch/4` delivers the stream
-  through the one-callback `Standings.Dispatcher` behaviour hosts implement
-  (BPMN starts/signals and notifications as documented reference consumers);
-  `run/5` is the derive-diff-dispatch round trip, silent on empty diffs.
+  expression's content-hashed identity; `run/4` is the derive-and-diff round
+  trip and returns the events for the host to act on (`{:ok, []}` on an empty
+  diff).
 - The standing-query diff property: against partitions the set-equivalence
   properties already trust, the diff is exactly the per-subject partition
   change, and applying the events reconstructs the after partition exactly.

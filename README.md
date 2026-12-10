@@ -143,9 +143,9 @@ subject by subject.
 diffs the before and after partitions into per-subject membership-change
 events — `:entered`, `:left`, `:became_unknown`, `:resolved_out`, each
 carrying its exact three-valued transition (`unknown` is never folded into
-either side) — and delivers them through a one-callback behaviour the host
-implements: BPMN starts and signals, notifications, assess queues. Events
-derive from admitted facts only — scores order, facts decide. See
+either side) — and returns them. The host acts on the events: BPMN starts and
+signals, notifications, assess queues. Events derive from admitted facts
+only — scores order, facts decide. See
 [Standing queries](documentation/topics/standing-queries.md).
 
 ## How it fits
@@ -307,8 +307,8 @@ the DSL is the host's own.
 - [Evaluators](documentation/topics/evaluators.md) — the behaviour, the two
   engines, the set evaluator, parity, equivalence and determinism contracts.
 - [Standing queries](documentation/topics/standing-queries.md) —
-  membership-change events, the transition table, the dispatcher behaviour,
-  and the BPMN / notifications reference consumers.
+  membership-change events, the transition table, and what a host does with
+  the events.
 - [What it refuses](documentation/topics/what-it-refuses.md) — the compile-time
   and admission-time refusals, verbatim.
 
