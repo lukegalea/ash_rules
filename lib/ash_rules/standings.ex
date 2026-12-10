@@ -4,12 +4,13 @@
 defmodule AshRules.Standings do
   @moduledoc """
   Standing queries: a declared set expression watched over time, its
-  membership changes dispatched as events to hosts (BPMN starts and signals,
-  notifications, assess queues).
+  membership changes returned as events the host acts on (BPMN starts and
+  signals, notifications, assess queues).
 
   A standing query is a saved set expression — content-hashed, versioned and
-  activated like any other bundle (ADR 0048; SYNTHESIS §2.2 law 13) — plus a
-  host-side dispatcher. When the facts change, the query's membership is
+  activated like any other bundle (ADR 0048; SYNTHESIS §2.2 law 13). The
+  package detects and returns events; it does not deliver them. When the
+  facts change, the query's membership is
   re-derived and diffed against the previous partition; every subject whose
   verdict changed becomes an event naming the set expression and the subject
   (RFC S1-24 Q22: an ordinary platform event, never a judgment record).
@@ -47,8 +48,8 @@ defmodule AshRules.Standings do
   ## The incremental path
 
   Membership is derived, never stored, so the honest incremental path is
-  re-derive and diff: `run/5` evaluates the plan over the before and after
-  fact sources through the set evaluator and dispatches the diff. A Rete
+  re-derive and diff: `run/4` evaluates the plan over the before and after
+  fact sources through the set evaluator and returns the diff. A Rete
   engine narrows *who* to re-evaluate as facts arrive (ADR 0048's
   "whose membership just changed"), but token-level productions cannot see
   the unknown partition — the diff over re-derived partitions is what makes
@@ -97,7 +98,7 @@ defmodule AshRules.Standings do
     host activated a saved bundle and wants the event stream to carry the
     bundle's own `AshRules.Ir.Bundle.content_hash/1`. `name` is the host's
     advisory label; `plan` is the compiled set expression, available to
-    dispatchers that want to explain *why* a subject changed.
+    hosts that want to explain *why* a subject changed.
     """
 
     defstruct [:hash, :name, :plan]
@@ -107,29 +108,6 @@ defmodule AshRules.Standings do
             name: String.t() | nil,
             plan: AshRules.Evaluator.Set.t()
           }
-  end
-
-  defmodule Dispatcher do
-    @moduledoc """
-    The host-facing dispatch behaviour for standing-query events.
-
-    One callback, receiving the whole event stream for one diff with the
-    standing query's identity. Implement it to deliver the events wherever
-    the host wants them — BPMN starts and signals, notifications, assess
-    queues. Events arrive sorted by subject, one per changed subject, and
-    are derived from admitted facts only: whatever the callback does with
-    them, it is acting on facts, never on scores (law 16).
-
-    The reference consumer patterns are documented in
-    [Standing queries](documentation/topics/standing-queries.md): a
-    BPMN-facing dispatcher persists one dispatch row per event in the same
-    transaction as the instance start or signal it causes (the row answers
-    "why did this process start?"), and a notifications-facing dispatcher
-    maps `:entered`/`:left` to notifications and `:became_unknown` to an
-    assess task.
-    """
-
-    @callback handle_events(Query.t(), [Event.t()], keyword()) :: :ok
   end
 
   @typedoc "Anything the set evaluator reads facts from."
@@ -228,49 +206,17 @@ defmodule AshRules.Standings do
   end
 
   @doc """
-  Delivers an event stream to a dispatcher — the host seam.
-
-  `dispatcher` must implement `AshRules.Standings.Dispatcher`
-  (`handle_events/3`); anything else is refused, naming the fix. `opts` are
-  forwarded to the callback (tenant, actor hints — the library stays out of
-  what they mean).
-  """
-  @spec dispatch(Query.t(), [Event.t()], module(), keyword()) :: :ok | {:error, term()}
-  def dispatch(%Query{} = query, events, dispatcher, opts \\ []) do
-    if dispatcher?(dispatcher) do
-      dispatcher.handle_events(query, events, opts)
-    else
-      {:error,
-       "#{inspect(dispatcher)} does not implement AshRules.Standings.Dispatcher — " <>
-         "define handle_events/3"}
-    end
-  end
-
-  defp dispatcher?(dispatcher) do
-    Code.ensure_loaded?(dispatcher) and
-      function_exported?(dispatcher, :handle_events, 3)
-  end
-
-  @doc """
   The standing-query round trip: derive the before and after partitions from
-  two fact sources, diff, and dispatch the events.
+  two fact sources and diff them into events.
 
-  An empty diff is not dispatched — a sweep that found no change calls no
-  callback. Returns the events either way.
+  Returns the events (`{:ok, []}` when nothing changed). Acting on them is the
+  host's job. `opts` are forwarded to the set evaluator.
   """
-  @spec run(Query.t(), source(), source(), module(), keyword()) ::
-          {:ok, [Event.t()]} | {:error, term()}
-  def run(%Query{} = query, facts_before, facts_after, dispatcher, opts \\ []) do
+  @spec run(Query.t(), source(), source(), keyword()) :: {:ok, [Event.t()]} | {:error, term()}
+  def run(%Query{} = query, facts_before, facts_after, opts \\ []) do
     with {:ok, before} <- evaluate(query, facts_before, opts),
-         {:ok, after_partition} <- evaluate(query, facts_after, opts),
-         events = diff(before, after_partition),
-         :ok <- dispatch_events(query, events, dispatcher, opts) do
-      {:ok, events}
+         {:ok, after_partition} <- evaluate(query, facts_after, opts) do
+      {:ok, diff(before, after_partition)}
     end
   end
-
-  defp dispatch_events(_query, [], _dispatcher, _opts), do: :ok
-
-  defp dispatch_events(query, events, dispatcher, opts),
-    do: dispatch(query, events, dispatcher, opts)
 end

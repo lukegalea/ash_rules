@@ -25,8 +25,8 @@ The laws the events inherit:
   re-derived partitions; the unknowns they surface are filled by
   materialisation or assessment, and the next derivation reads the result.
 * **Scores order; facts decide** (law 16): events derive from admitted facts
-  only — never observations, never scores. Whatever a dispatcher does with
-  them, it is acting on facts.
+  only — never observations, never scores. Whatever a host does with them, it
+  is acting on facts.
 
 ## The pieces
 
@@ -48,20 +48,16 @@ The laws the events inherit:
 # The core: a pure diff of two partitions.
 events = AshRules.Standings.diff(before, after_partition)
 
-# The host seam: deliver the stream to the host's dispatcher.
-:ok = AshRules.Standings.dispatch(query, events, MyDispatcher, tenant: tenant)
-
-# Or the whole round trip: derive, diff, dispatch (an empty diff calls no
-# callback — a sweep that found no change is silent).
+# Or the whole round trip: derive both partitions and diff. An empty diff
+# is {:ok, []}.
 {:ok, events} =
-  AshRules.Standings.run(query, facts_before, facts_after, MyDispatcher, tenant: tenant)
+  AshRules.Standings.run(query, facts_before, facts_after, tenant: tenant)
 ```
 
-`AshRules.Standings.Dispatcher` is the behaviour hosts implement — one
-callback, `handle_events(query, events, opts)`, receiving the whole stream
-for one diff, sorted by subject, with the standing query's identity. The
-library owns detection and the contract; the host owns delivery. There is no
-dependency on any BPMN or notification library.
+The library owns detection and the contract; the host owns what happens next.
+`run/4` returns the events and does nothing else: no callback, no delivery
+state, and no dependency on any BPMN or notification library. See
+[What a host does with the events](#what-a-host-does-with-the-events).
 
 ## The transition table
 
@@ -104,49 +100,28 @@ end: against partitions the S1-54 equivalence properties already trust, the
 diff is exactly the per-subject change, and applying the events to the
 before partition reconstructs the after partition exactly.
 
-## Reference consumer: BPMN (signals and starts)
+## What a host does with the events
 
-Modelled on the `ash_enterprise` wiring (`ash_bpmn`'s Subscription →
-Dispatch → instance start): the host registers one subscription per
-activated standing query, and its dispatcher turns each event into one
-**dispatch row persisted in the same transaction as the message it
-delivers** — the row is the answer to "why did this process start?".
+To fan events out, emit an Ash signal or a notification from the host's own
+action; the package has no registry and keeps no delivery state. The consumer
+reads `from` and `to` to act on the in-set lifecycle:
 
-* `:entered` — deliver a message that starts (or advances) the process.
-  Name messages from the standing query's identity so a subscription can
-  catch them declaratively: `ash_rules/<query.hash>/entered`.
-* `:became_unknown` with `from: :in` — the running instance's premise
-  lapsed: signal the instance (pause at a gateway, raise a human task).
-  With `from: :out`, there is no running instance — record the row, start
-  nothing.
-* `:left` — signal the instance to close.
-* `:resolved_out` — no instance is running for a subject that was never in;
-  record the row, retire the unknown.
+| Event | Typical action |
+|---|---|
+| `:entered` | Start the process or notify ("this vendor now qualifies"). |
+| `:left` | Close the process or notify the revocation. |
+| `:became_unknown` | Pause and open an **assess task**. With `from: :in` a process is running and its premise lapsed; with `from: :out` there is none. An undecidable membership is work, not a result: never render it as `in` or `out`. |
+| `:resolved_out` | Nothing in-set to act on: retire the unknown. |
 
-The exemplar in `AshRules.StandingsTest` (`BpmnStyleDispatcher`) pins this
-shape in miniature. The host's real dispatcher writes its dispatch rows with
-its repo, inside the transaction that starts the instance or delivers the
-signal.
-
-## Reference consumer: notifications
-
-* `:entered` — notify ("this vendor now qualifies").
-* `:left` — notify the revocation.
-* `:became_unknown` — open an **assess task** instead of notifying a
-  verdict: an undecidable membership is work, not a result, and it is never
-  rendered as either `in` or `out`.
-* `:resolved_out` — nothing to notify.
-
-The exemplar (`NotificationStyleDispatcher` in `AshRules.StandingsTest`)
-pins the mapping. A host that distinguishes admission grades states its
-minimum grade when it acts (RFC S1-24 Q19) — the events themselves carry
+A host that distinguishes admission
+grades states its minimum grade when it acts (RFC S1-24 Q19): the events carry
 subjects and transitions, and the grade gate stays with the consumer, per
 "scores order; facts decide".
 
 ## Where Rete fits
 
 Membership is derived, never stored (S1-24 §7.4), so the incremental path is
-re-derive and diff: `run/5` over the before and after fact sources. A Rete
+re-derive and diff: `run/4` over the before and after fact sources. A Rete
 engine (the optional `AshRules.Evaluator.Wongi`) narrows *who* to re-evaluate
 as facts arrive — but token-level productions cannot see the unknown
 partition, so the diff over re-derived partitions is what makes the events
