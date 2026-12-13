@@ -152,7 +152,11 @@ Nothing has been released yet. Everything below is the initial body of work.
   case is compared. A candidate rule that reads a predicate the recorded
   bundle did not declare makes the case `:unreproducible`, never a pass; so
   do missing facts, a missing outcome or bundle hash, and a recorded bundle
-  that is not supplied. Pure: it reads only its arguments.
+  that is not supplied. Pure: it reads only its arguments. Each case also
+  answers by gap (`gaps`): the combined outcome of each gap's rules before and
+  after, so a second failure shows when the overall outcome was already
+  failing, and a rule over a fact nobody recorded leaves the other gaps
+  readable.
 - Standing queries (`AshRules.Standings`, S1-55): membership-change events
   over a watched set expression — `diff/2` yields one event per subject
   whose three-valued verdict changed (`:entered`, `:left`,

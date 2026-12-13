@@ -92,6 +92,15 @@ defmodule AshRules.Replay do
             after: :noncompliant,         # the candidate's
             changed_rules: [
               %{rule_id: "kyc.review_required", before: :compliant, after: :noncompliant}
+            ],
+            gaps: [
+              %{
+                gap: "kyc.review",
+                before: :compliant,       # this gap's outcome, replayed
+                after: :noncompliant,     # the candidate's
+                changed_rules: [...],     # of the rules filed under it
+                unrecorded: []            # of the rules filed under it, see below
+              }
             ]
           }
         ]
@@ -101,8 +110,23 @@ defmodule AshRules.Replay do
   the two bundles has appears with `nil` on the other side. An `:unreproducible` case has
   `before: nil`, `after: nil` and `changed_rules: []`: there is no answer to show that the
   recording can vouch for.
+
+  ## By gap
+
+  A bundle's overall outcome hides a change when something else already fails: a subject that
+  fails one control and now fails a second is `:noncompliant` before and after. `gaps` answers
+  for each gap either bundle files a rule under (`outcome gap: ...`), in gap order: the
+  combined outcome of that gap's rules alone, by each bundle's own combining algorithm. A gap
+  that one of the two bundles files no rule under has `nil` on that side: not an outcome, so
+  never a pass. The rules with no gap answer together, under `gap: nil`.
+
+  `gaps` is filled whenever the recording itself was reproduced, so also for a case whose only
+  reason is `:unrecorded_facts`. There the gap of each such rule names it in `unrecorded` and
+  has `after: nil`, and every other gap compares as usual: a new rule that asks for a new fact
+  leaves the other gaps' answers readable. Every other `:unreproducible` case has `gaps: []`.
   """
 
+  alias AshRules.Combining
   alias AshRules.Ir.Bundle
   alias AshRules.Ir.FactSchema
   alias AshRules.Ir.Predicate
@@ -150,7 +174,17 @@ defmodule AshRules.Replay do
           recorded: %{outcome: term(), bundle_hash: term()},
           before: Outcome.t() | nil,
           after: Outcome.t() | nil,
-          changed_rules: [rule_change()]
+          changed_rules: [rule_change()],
+          gaps: [gap_change()]
+        }
+
+  @typedoc "One gap's outcome before and after; `nil` where a bundle files no rule under it."
+  @type gap_change :: %{
+          gap: String.t() | nil,
+          before: Outcome.t() | nil,
+          after: Outcome.t() | nil,
+          changed_rules: [rule_change()],
+          unrecorded: [%{rule_id: String.t(), predicates: [String.t()]}]
         }
 
   @type report :: %{
@@ -219,24 +253,30 @@ defmodule AshRules.Replay do
       recorded: %{outcome: Map.get(recording, :outcome), bundle_hash: hash},
       before: nil,
       after: nil,
-      changed_rules: []
+      changed_rules: [],
+      gaps: []
     }
 
     with {:ok, facts} <- require_facts(facts),
          {:ok, recorded_outcome} <- recorded_outcome,
          {:ok, recorded_bundle} <- recorded_bundle(hash, bundles),
          {:ok, baseline} <- baseline(recorded_bundle, facts, recorded_outcome),
-         {:ok, result} <- candidate(candidate, facts),
-         :ok <- recorded_facts_suffice(candidate, recorded_bundle, result) do
-      changed = changed_rules(baseline, result)
+         {:ok, result} <- candidate(candidate, facts) do
+      changed = changed_rules(baseline.requirements, result.requirements)
+      unrecorded = unrecorded_rules(candidate, recorded_bundle, result)
+      base = %{base | gaps: gaps(baseline, result, unrecorded)}
 
-      %{
-        base
-        | outcome: classify(baseline.overall, result.overall, changed),
-          before: baseline.overall,
-          after: result.overall,
-          changed_rules: changed
-      }
+      if unrecorded == [] do
+        %{
+          base
+          | outcome: classify(baseline.overall, result.overall, changed),
+            before: baseline.overall,
+            after: result.overall,
+            changed_rules: changed
+        }
+      else
+        %{base | outcome: :unreproducible, reason: {:unrecorded_facts, unrecorded}}
+      end
     else
       {:unreproducible, reason} -> %{base | outcome: :unreproducible, reason: reason}
     end
@@ -250,7 +290,8 @@ defmodule AshRules.Replay do
       recorded: %{outcome: nil, bundle_hash: nil},
       before: nil,
       after: nil,
-      changed_rules: []
+      changed_rules: [],
+      gaps: []
     }
   end
 
@@ -318,21 +359,44 @@ defmodule AshRules.Replay do
   # A malformed triple is kept, so the candidate refuses it by name.
   defp declared?(_schema, _triple), do: true
 
-  defp recorded_facts_suffice(candidate, recorded_bundle, result) do
+  # The candidate's rules that read a fact the recording could not hold.
+  defp unrecorded_rules(candidate, recorded_bundle, result) do
     outcomes = Map.new(result.requirements, &{&1.rule_id, &1.outcome})
 
-    candidate.rules
-    |> Enum.flat_map(fn rule ->
+    Enum.flat_map(candidate.rules, fn rule ->
       case unrecorded(rule, recorded_bundle.fact_schema, Map.get(outcomes, rule.id)) do
         [] -> []
         predicates -> [%{rule_id: rule.id, predicates: predicates}]
       end
     end)
-    |> case do
-      [] -> :ok
-      rules -> {:unreproducible, {:unrecorded_facts, rules}}
-    end
   end
+
+  defp gaps(baseline, result, unrecorded) do
+    before = Enum.group_by(baseline.requirements, & &1.gap)
+    after_ = Enum.group_by(result.requirements, & &1.gap)
+
+    (Map.keys(before) ++ Map.keys(after_))
+    |> Enum.uniq()
+    |> Enum.sort_by(&{is_nil(&1), &1})
+    |> Enum.map(fn gap ->
+      was = Map.get(before, gap, [])
+      now = Map.get(after_, gap, [])
+      unrecorded = Enum.filter(unrecorded, fn u -> Enum.any?(now, &(&1.rule_id == u.rule_id)) end)
+
+      %{
+        gap: gap,
+        before: combined(baseline.combining, was),
+        after: if(unrecorded == [], do: combined(result.combining, now)),
+        changed_rules: if(unrecorded == [], do: changed_rules(was, now), else: []),
+        unrecorded: unrecorded
+      }
+    end)
+  end
+
+  defp combined(_algorithm, []), do: nil
+
+  defp combined(algorithm, requirements),
+    do: Combining.combine(algorithm, Enum.map(requirements, & &1.outcome))
 
   # The predicates a rule reads that the recorded schema did not declare, unless the rule's
   # applicability reads only recorded predicates and decided it does not apply: its failure
@@ -355,9 +419,9 @@ defmodule AshRules.Replay do
     |> Enum.sort()
   end
 
-  defp changed_rules(baseline, result) do
-    before = Map.new(baseline.requirements, &{&1.rule_id, &1.outcome})
-    after_ = Map.new(result.requirements, &{&1.rule_id, &1.outcome})
+  defp changed_rules(was, now) do
+    before = Map.new(was, &{&1.rule_id, &1.outcome})
+    after_ = Map.new(now, &{&1.rule_id, &1.outcome})
 
     (Map.keys(before) ++ Map.keys(after_))
     |> Enum.uniq()
