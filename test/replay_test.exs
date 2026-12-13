@@ -5,6 +5,7 @@ defmodule AshRules.ReplayTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  alias AshRules.Ir.Bundle
   alias AshRules.Replay
   alias AshRules.TestSupport.ReplayRuleSets.Narrow
   alias AshRules.TestSupport.ReplayRuleSets.Retyped
@@ -246,6 +247,100 @@ defmodule AshRules.ReplayTest do
 
       assert replayed.reason ==
                {:unrecorded_facts, [%{rule_id: "tier.gold_kyc", predicates: ["tier"]}]}
+    end
+  end
+
+  describe "by gap" do
+    defp gap(replayed, name), do: Enum.find(replayed.gaps, &(&1.gap == name))
+
+    test "each gap either bundle files a rule under answers for itself, in order" do
+      replayed = one(@tightened, recording(@kyc, @unregulated_failed_kyc), bundles: [@kyc])
+
+      assert Enum.map(replayed.gaps, & &1.gap) == [
+               "acct.balance",
+               "kyc.review",
+               "kyc.valid_required"
+             ]
+
+      assert gap(replayed, "kyc.valid_required") == %{
+               gap: "kyc.valid_required",
+               before: :not_applicable,
+               after: :noncompliant,
+               changed_rules: replayed.changed_rules,
+               unrecorded: []
+             }
+
+      assert %{before: :compliant, after: :compliant, changed_rules: []} =
+               gap(replayed, "kyc.review")
+    end
+
+    test "a second failure is seen although the overall outcome stays the same" do
+      facts = [
+        {:customer, :reviewed_at, false}
+        | List.delete(@unregulated_failed_kyc, {:customer, :reviewed_at, true})
+      ]
+
+      replayed = one(@tightened, recording(@kyc, facts), bundles: [@kyc])
+
+      assert {replayed.before, replayed.after} == {:noncompliant, :noncompliant}
+
+      assert %{before: :not_applicable, after: :noncompliant} =
+               gap(replayed, "kyc.valid_required")
+    end
+
+    test "a gap one bundle files no rule under is nil there, not an outcome" do
+      dropped = one(Narrow.__bundle__(), recording(@kyc, @clean), bundles: [@kyc])
+      assert %{before: :not_applicable, after: nil, unrecorded: []} = gap(dropped, "acct.balance")
+
+      added = one(@kyc, recording(Narrow.__bundle__(), @clean), bundles: [Narrow.__bundle__()])
+
+      assert %{before: nil, after: nil, unrecorded: [%{rule_id: "acct.balance_frozen"}]} =
+               gap(added, "acct.balance")
+    end
+
+    test "a rule over a fact never recorded leaves the other gaps readable" do
+      replayed = one(Screening.__bundle__(), recording(@kyc, @clean), bundles: [@kyc])
+
+      assert {:unrecorded_facts, unrecorded} = replayed.reason
+
+      assert gap(replayed, "kyc.screening") == %{
+               gap: "kyc.screening",
+               before: nil,
+               after: nil,
+               changed_rules: [],
+               unrecorded: unrecorded
+             }
+
+      assert %{before: :compliant, after: nil, unrecorded: []} = gap(replayed, "kyc.review")
+    end
+
+    test "each bundle combines a gap's rules by its own algorithm" do
+      [_frozen, first, second] = @kyc.rules
+      under = fn rule, gap -> %{rule | outcome: %{rule.outcome | gap: gap}} end
+      rules = [under.(first, nil), under.(second, nil)]
+      deny = Bundle.new(rules, @kyc.fact_schema, combining: :deny_overrides)
+      sole = Bundle.new(rules, @kyc.fact_schema, combining: :only_one_applicable)
+
+      # Two rules of the baseline that both apply to an active, regulated customer.
+      facts = @clean
+      {:ok, %{requirements: requirements}} = AshRules.evaluate(deny, facts)
+      outcomes = Enum.map(requirements, & &1.outcome)
+      assert Enum.count(outcomes, &(&1 != :not_applicable)) == 2
+
+      assert [%{gap: nil, before: before, after: after_}] =
+               one(sole, recording(deny, facts), bundles: [deny]).gaps
+
+      assert before == AshRules.Combining.combine(:deny_overrides, outcomes)
+      assert after_ == :error
+    end
+
+    test "is empty when the recording itself did not reproduce, or the candidate refused it" do
+      recording = recording(@kyc, @clean)
+
+      assert one(@tightened, %{recording | outcome: :noncompliant}, bundles: [@kyc]).gaps == []
+      assert one(@tightened, %{recording | facts: nil}, bundles: [@kyc]).gaps == []
+      assert one(@kyc, nil).gaps == []
+      assert one(Retyped.__bundle__(), recording(@kyc, @frozen), bundles: [@kyc]).gaps == []
     end
   end
 
