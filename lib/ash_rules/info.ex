@@ -11,7 +11,8 @@ defmodule AshRules.Info do
   @doc "The compiled bundle of a rule set module, or `{:error, :no_bundle}`."
   @spec bundle(module()) :: {:ok, Bundle.t()} | {:error, :no_bundle}
   def bundle(module) when is_atom(module) do
-    if function_exported?(module, :persisted, 2) do
+    # Loaded first: outside a release a module nothing has called yet exports nothing.
+    if Code.ensure_loaded?(module) and function_exported?(module, :persisted, 2) do
       case Spark.Dsl.Extension.get_persisted(module, :bundle) do
         %Bundle{} = bundle -> {:ok, bundle}
         _other -> {:error, :no_bundle}

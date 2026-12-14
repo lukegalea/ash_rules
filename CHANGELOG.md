@@ -122,6 +122,7 @@ Nothing has been released yet. Everything below is the initial body of work.
 
 ### Bug Fixes:
 
+- `AshRules.Info.bundle/1` refused a rule set module that nothing had loaded yet.
 - The Wongi adapter's fixed pool of 256 variable names carries the Iron Law 10
   compile-time marker, so the law's interpolated-atom check passes with
   ash_agent_tools 9140b0dd (AST-193).
@@ -144,6 +145,8 @@ Nothing has been released yet. Everything below is the initial body of work.
 
 ### Features:
 
+- `AshRules.Describe`: a rule or a bundle in plain, translatable sentences: when
+  it applies, when it is not met, and what a missing fact does to it.
 - Replay (`AshRules.Replay`, #15): re-evaluates recorded evaluations (their
   facts, overall outcome and bundle hash) under a candidate bundle and
   classifies each as `:now_fails`, `:changed`, `:still_passes`, `:unchanged`
