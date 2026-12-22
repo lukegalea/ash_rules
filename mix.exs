@@ -63,7 +63,7 @@ defmodule AshRules.MixProject do
   defp deps do
     [
       # Test-only: the static checks behind test/serial_files_guard_test.exs.
-      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.1.0", only: :test, runtime: false},
+      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.2.0", only: :test, runtime: false},
       # The DSL machinery. Compile-time only: the compiled artifact is plain
       # data (the IR bundle), never a live DSL state.
       {:spark, "~> 2.0", runtime: false},
