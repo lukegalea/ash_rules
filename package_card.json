@@ -1,0 +1,82 @@
+{
+  "status": {
+    "stage": "early",
+    "note": "0.x and git only. The test suite holds every evaluator to the same answers."
+  },
+  "spectrum": {
+    "rung": "declaration",
+    "note": "It decides from facts. It never calls a model and never reads an unconfirmed observation."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "wongi_engine",
+      "enables": "A Rete engine for incremental re-evaluation, with the same answers as the default evaluator.",
+      "evidence": "lib/ash_rules/evaluator/wongi.ex"
+    },
+    {
+      "package": "ash_compliance",
+      "enables": "Control catalogs compiled into rule bundles, with findings and an evaluation log.",
+      "evidence": "lib/ash_rules/ir.ex"
+    },
+    {
+      "package": "ash_judgments",
+      "enables": "Rules and filters over facts that a model observed and a table or a person admitted.",
+      "evidence": "lib/ash_rules/evaluator/set.ex"
+    },
+    {
+      "package": "ash_agent_tools",
+      "enables": "Coding agents that list your rule sets and try facts against them without writing anything.",
+      "evidence": "lib/ash_rules/info.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`use AshRules`",
+      "kind": "DSL: fact schemas and rules",
+      "evidence": "lib/ash_rules/dsl.ex"
+    },
+    {
+      "name": "`AshRules.evaluate/3`, `membership/4`",
+      "kind": "functions: one subject, or a set",
+      "evidence": "lib/ash_rules.ex"
+    },
+    {
+      "name": "`AshRules.Evaluator`",
+      "kind": "behaviour, for another engine",
+      "evidence": "lib/ash_rules/evaluator.ex"
+    },
+    {
+      "name": "`AshRules.Standings`",
+      "kind": "membership-change events",
+      "evidence": "lib/ash_rules/standings.ex"
+    },
+    {
+      "name": "`AshRules.Replay`",
+      "kind": "what a changed rule set would have decided",
+      "evidence": "lib/ash_rules/replay.ex"
+    },
+    {
+      "name": "`AshRules.Describe`",
+      "kind": "a rule in plain sentences, computed from the rule",
+      "evidence": "lib/ash_rules/describe.ex"
+    }
+  ],
+  "figures": [
+    {
+      "path": "documentation/assets/findings-explanations.png",
+      "alt": "Findings in ash_enterprise: a row with missing evidence reads \"cannot evaluate\", and is never shown as compliant"
+    }
+  ],
+  "example": "test/set_membership_property_test.exs",
+  "limits": [
+    "It returns membership changes as events and starts nothing itself. Acting on them is the host's code.",
+    "It stores nothing. Keeping bundles, facts and findings is the host's job, or `ash_compliance`'s.",
+    "A set expression is a conjunction over one subject. There is no `or` across subjects yet.",
+    "A subject with no facts at all cannot be listed from a fact table. Join your own resource to find it.",
+    "No installer: you add formatter wiring for the DSL yourself."
+  ]
+}
