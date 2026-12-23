@@ -7,12 +7,8 @@ defmodule AshRules.MixProject do
   @version "0.1.0"
 
   @description """
-  Predicates over sets (ADR 0048): a Spark DSL compiling declared questions to a
-  serializable, content-hashed rule IR, evaluated per subject (directly or
-  through an optional Rete engine) and over a set (compiled to Ash queries over
-  facts: in / out / unknown, which also backs standing queries) — one
-  vocabulary, proven-equivalent evaluators, and an outcome lattice where
-  missing data is never a pass.
+  Rules as data for Ash: declare predicates once, then ask them of one record or of a
+  whole set. Missing data is always unknown, never a pass.
   """
 
   def project do
@@ -94,8 +90,10 @@ defmodule AshRules.MixProject do
   defp docs do
     [
       main: "readme",
+      assets: %{"documentation/assets" => "documentation/assets"},
       extras: [
         {"README.md", title: "Home"},
+        "documentation/topics/how-it-fits-together.md",
         "documentation/topics/rules-and-fact-schemas.md",
         "documentation/topics/evaluators.md",
         "documentation/topics/standing-queries.md",
