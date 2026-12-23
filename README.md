@@ -142,6 +142,8 @@ the DSL is the host's own.
 
 <!-- package-card:journeys:start -->
 
+- [See why a control is breached](https://github.com/lukegalea/ash_enterprise/blob/main/docs/journeys/en/see_why_a_control_is_breached.md)
+
 ![Findings in ash_enterprise: a row with missing evidence reads "cannot evaluate", and is never shown as compliant](documentation/assets/findings-explanations.png)
 
 A worked example that CI runs: [`test/set_membership_property_test.exs`](test/set_membership_property_test.exs).
